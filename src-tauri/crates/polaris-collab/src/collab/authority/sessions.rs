@@ -1,6 +1,22 @@
 //! Local membership and federated session issuance.
 use super::*;
 
+/// HTTP 入口专用:远端请求必须落到一台具体的**远端**设备上。空 deviceId 或本机自己的
+/// NodeId 会被 grants 当成「自己人」,跳过撤销、冷静期、盘闸与执行闸 —— 未绑定的旧式断言
+/// (邮箱验证码登录签的就是这种)可以随意自报 deviceId,所以只有进程内调用才配得上这两种值。
+pub fn remote_device_guard(assertion: &str, supplied: &str) -> Result<(), String> {
+    let claims = verify_assertion(assertion)?;
+    let dev = match (&claims.device_id, &claims.node_id) {
+        (Some(device), Some(node)) if !device.is_empty() && !node.is_empty() => node.as_str(),
+        _ => supplied.trim(),
+    };
+    if super::super::grants::exempt(dev) {
+        db::audit(&claims.username, "auth.login.denied", dev, "远端请求缺少有效设备标识");
+        return Err("缺少有效的设备标识,请把客户端升级到最新版后重试".into());
+    }
+    Ok(())
+}
+
 pub fn login_with_assertion(assertion: &str, device_id: &str) -> Result<(User, String), String> {
     login_with_assertion_ex(assertion, device_id, false)
 }

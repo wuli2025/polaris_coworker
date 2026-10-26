@@ -23,6 +23,7 @@ services:
         INSTALL_CLAUDE: ${POLARIS_INSTALL_CLAUDE:-false}
       # 本地自建时把内置 MiniMax key 交给 BuildKit secret（不进镜像层历史）。
       # 未设置 POLARIS_BUNDLED_MINIMAX_KEY 也能构建，只是不带内置额度。
+      # 层缓存不感知 secret 内容：改了 key 要 `docker compose build --no-cache polaris`。
       secrets: [POLARIS_BUNDLED_MINIMAX_KEY]
     container_name: polaris-web
     restart: unless-stopped

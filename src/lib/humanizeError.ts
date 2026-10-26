@@ -10,6 +10,11 @@ export function humanizeError(err: unknown): string {
         : String((err as any)?.message ?? err ?? "");
   const s = raw.toLowerCase();
 
+  // 内置 MiniMax 共享额度兜底时，后端会在错误末尾追加出路（bundled.rs EXHAUSTED_HINT）。
+  // 下面的关键词分支会整段替换原文，必须先把这句保住，否则用户只看到「稍后重试」。
+  const bundledHint = raw.match(/（(当前用的是 Polaris 内置的共享免费额度[^）]*)）/);
+  if (bundledHint) return bundledHint[1];
+
   if (
     s.includes("invalid api key") ||
     s.includes("authentication") ||

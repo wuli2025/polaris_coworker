@@ -78,6 +78,7 @@ pub(super) async fn collab_login(Json(v): Json<Value>) -> Response {
         if crate::collab::authority::upstream_url().is_some() {
             match crate::collab::authority::upstream_login(&username, &password) {
                 Ok(assertion) => {
+                    crate::collab::authority::remote_device_guard(&assertion, &device_id)?;
                     let (u, token) =
                         crate::collab::authority::login_with_assertion(&assertion, &device_id)?;
                     return Ok(json!({"user": u, "token": token, "via": "authority"}));
@@ -179,6 +180,7 @@ pub(super) async fn account_reset(Json(v): Json<Value>) -> Response {
 /// 只要手机自己连得上云机把断言取回来,照样登得进桌面。
 pub(super) async fn collab_login_assertion(Json(v): Json<Value>) -> Response {
     let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        crate::collab::authority::remote_device_guard(&s_of(&v, "assertion"), &s_of(&v, "deviceId"))?;
         let (u, token) = crate::collab::authority::login_with_assertion(
             &s_of(&v, "assertion"),
             &s_of(&v, "deviceId"),
@@ -195,6 +197,7 @@ pub(super) async fn collab_login_assertion(Json(v): Json<Value>) -> Response {
 /// 两把钥匙缺一不可 —— 只有前者就成了「谁在云端注册都能登进你家电脑」。
 pub(super) async fn collab_join(Json(v): Json<Value>) -> Response {
     let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        crate::collab::authority::remote_device_guard(&s_of(&v, "assertion"), &s_of(&v, "nodeId"))?;
         let (u, token) = crate::collab::authority::join_with_ticket(
             &s_of(&v, "assertion"),
             &s_of(&v, "code"),

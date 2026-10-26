@@ -221,7 +221,7 @@ pub use membership::{Admission, upsert_member, is_member, owner_uid};
 ///  · 设备被本机撤销过(peer_grants.revoked)→ 一律拒,连主人本人的设备也拒 ——
 ///    「丢了电脑」的应急撤销必须比「我是主人」优先,否则捡到电脑的人照样能进。
 mod sessions;
-pub use sessions::{login_with_assertion, login_with_assertion_local, join_with_ticket};
+pub use sessions::{login_with_assertion, login_with_assertion_local, join_with_ticket, remote_device_guard};
 
 /// 用户手里那串东西 → 库里的裸码。**邀请码只有一种**,但用户可能粘到四种形态:
 /// 管理面直接给的 8 位裸码、带主机地址的分享码 `PLRS1-…`、互联页设备码

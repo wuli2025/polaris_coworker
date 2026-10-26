@@ -381,6 +381,22 @@ fn invite_code_accepts_bare_lowercase_share_and_plr1_forms() {
 
 /// 用 tmp_env 里的临时签名密钥给一组 claims 现签一张真断言,
 /// 并把本机钉在这把钥匙上 —— 让 login_with_assertion 的验签走真路径,不绕过。
+/// 远端 HTTP 入口不得拿到「自己人」档:未绑定断言可以随意自报 deviceId,
+/// 空值或冒充主机 NodeId 都会让 grants 跳过撤销/盘闸/执行闸。
+#[test]
+fn remote_login_rejects_blank_or_host_device() {
+    let _g = tmp_env();
+    let me = claims_of("acct_1", "alice", "a@b.com");
+    upsert_member(&me, Admission::ExistingOnly).unwrap();
+    db::meta_set("host_node_id", "node-host").unwrap();
+    let a = fresh_assertion_for(&me);
+    for bad in ["", "   ", "node-host"] {
+        let e = remote_device_guard(&a, bad).unwrap_err();
+        assert!(e.contains("设备标识"), "deviceId={bad:?} err={e}");
+    }
+    assert!(remote_device_guard(&a, "node-phone").is_ok());
+}
+
 fn fresh_assertion_for(c: &Claims) -> String {
     let pk = public_key_b64().unwrap();
     // 首次调用时钉住自己(测试里权威与成员是同一进程、同一把钥匙)。

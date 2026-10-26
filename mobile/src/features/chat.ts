@@ -132,9 +132,13 @@ export function attachChat(host: string) {
       const artifacts = target.artifacts ??= [];
       if (!artifacts.includes(ev.text)) artifacts.push(ev.text);
     } else if (ev.kind === 'error') {
-      s.error = ev.text || '执行出错'; s.messages.push({ role: 'error', text: s.error, at: Date.now() }); s.state = 'error'; s.reqId = null;
+      // 后端总会在 error 之后补一个 done，终态以 done 为准。ToolFailed 只是某次工具失败，
+      // Agent 往往自己恢复继续跑；这里清 reqId 会让「停止」失效，还会放用户在本轮结束前再发。
+      const text = ev.text || '执行出错';
+      s.messages.push({ role: 'error', text, at: Date.now() });
+      if (!text.startsWith('ToolFailed')) s.error = text;
     } else if (ev.kind === 'done') {
-      s.state = s.stopRequested ? 'stopped' : 'idle'; s.reqId = null; s.stopRequested = false; void refreshConversations();
+      s.state = s.stopRequested ? 'stopped' : s.error ? 'error' : 'idle'; s.reqId = null; s.stopRequested = false; void refreshConversations();
     }
     scheduleSave(s);
   });

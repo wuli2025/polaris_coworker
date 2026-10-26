@@ -130,12 +130,12 @@ async function call<T>(path: string, body?: unknown, meshKey?: string): Promise<
     throw new AccountError("账号中心返回了非 JSON");
   }
   if (!res.ok) {
-    // 设备密钥被吊销(在别的设备上把这部手机移出了)→ 本地也登出。
-    if (meshKey && res.status === 401) save(null);
-    throw new AccountError(
-      (data as { error?: string } | null)?.error ?? `账号中心请求失败(HTTP ${res.status})`,
-      res.status,
-    );
+    const error = (data as { error?: string } | null)?.error;
+    // 设备密钥被吊销(在别的设备上把这部手机移出了)→ 本地也登出。账号中心对这两种情况
+    // 回的是 400(collab mesh.rs resolve_key 的文案),只认 401 会让失效登录一直挂着。
+    const revoked = res.status === 401 || /已被移出设备网|设备密钥无效/.test(error ?? "");
+    if (meshKey && revoked) save(null);
+    throw new AccountError(error ?? `账号中心请求失败(HTTP ${res.status})`, res.status);
   }
   return data as T;
 }
@@ -185,11 +185,13 @@ export async function listDevices(): Promise<Computer[]> {
   return r.devices ?? [];
 }
 
-/** 「我的电脑」:去掉手机自己、其它手机和已移出的。在线的排前面。 */
+/** 「我的电脑」:去掉手机自己、其它手机、已移出的,以及网页互联登记的虚拟节点
+ *  (`web_*`,不是 iroh EndpointId,拿去开隧道必失败)。在线的排前面。 */
 export async function listComputers(): Promise<Computer[]> {
   const all = await listDevices();
   return all
-    .filter((d) => !d.self && !d.revoked && !["android", "ios", "mobile"].includes(d.os.toLowerCase()))
+    .filter((d) => !d.self && !d.revoked && !d.nodeId.startsWith("web_")
+      && !["android", "ios", "mobile", "web"].includes(d.os.toLowerCase()))
     .sort((a, b) => Number(b.online) - Number(a.online) || b.lastSeen - a.lastSeen);
 }
 

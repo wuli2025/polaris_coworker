@@ -29,6 +29,7 @@ pub(super) fn seed(store: &mut Store, enabled: bool) -> bool {
     changed
 }
 /// 共享额度用尽/被限流/内置 key 失效时给用户的出路。只在内置凭据兜底时追加。
+/// 前端 humanizeError.ts 靠「当前用的是 Polaris 内置的共享免费额度」认出这句并原样保留，改文案要同步。
 pub const EXHAUSTED_HINT: &str = "（当前用的是 Polaris 内置的共享免费额度，可能已用完或正忙。到「设置 → API 供应商 → MiniMax」填上你自己的 key 即可继续使用。）";
 
 /// 这类失败是否可能是共享额度的问题：限流、鉴权失败（内置 key 被轮换/吊销），
