@@ -57,6 +57,38 @@ export async function loadAccountInfo(): Promise<AccountInfo | null> {
   return accountInfo.value;
 }
 
+/** 非空 = 新手机第一次连这台电脑,正等电脑上点「允许」;值是给用户看的提示。 */
+export const approvalWaiting = ref("");
+
+const APPROVAL_PREFIX = "approval_pending:";
+/** 断言 5 分钟有效,等确认最多等到它快过期为止。 */
+const APPROVAL_WAIT_MS = 4.5 * 60_000;
+const APPROVAL_POLL_MS = 3000;
+
+/**
+ * 拿断言进主机。主机若回「approval_pending:」—— 它开着桌面、正在弹窗问主人 ——
+ * 就原地每 3 秒重试,主人一点「允许」这边就进去了;点「拒绝」或等太久则照常抛错。
+ */
+async function loginAssertionAwaitingApproval(assertion: string): Promise<AuthResult> {
+  const deadline = Date.now() + APPROVAL_WAIT_MS;
+  try {
+    for (;;) {
+      try {
+        return await collab.loginAssertion(assertion);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const at = msg.indexOf(APPROVAL_PREFIX);
+        if (at < 0) throw e;
+        if (Date.now() > deadline) throw new Error("电脑那边一直没有点「允许」,请到电脑上确认后再试");
+        approvalWaiting.value = msg.slice(at + APPROVAL_PREFIX.length);
+        await new Promise((r) => setTimeout(r, APPROVAL_POLL_MS));
+      }
+    }
+  } finally {
+    approvalWaiting.value = "";
+  }
+}
+
 /**
  * 只跑网络、**不落任何状态**的登录。账号云端统管时:先到账号中心验密码换身份断言,
  * 再拿断言进主机换本机会话 —— 密码直连云端,不经主机;主机只做本地验签,
@@ -75,7 +107,7 @@ async function fetchSession(
       username,
       password,
     });
-    return collab.loginAssertion(assertion);
+    return loginAssertionAwaitingApproval(assertion);
   }
   return collab.login({ username, password });
 }
@@ -98,7 +130,7 @@ export async function signupViaAuthority(args: {
   if (accountInfo.value === null) await loadAccountInfo();
   if (!authorityUrl.value) throw new Error("本主机没有配置云端账号中心");
   const { assertion } = await collab.authoritySignup(authorityUrl.value, args);
-  const r = await collab.loginAssertion(assertion);
+  const r = await loginAssertionAwaitingApproval(assertion);
   persist(r.token, r.user);
 }
 

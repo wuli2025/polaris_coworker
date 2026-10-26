@@ -1303,8 +1303,6 @@ const UPDATE_SCRIPT: &str = "/usr/local/bin/update.sh";
 #[cfg(not(feature = "desktop"))]
 const UPDATE_SERVICE_URL: &str = "http://polaris-updater:8080/v1/update";
 #[cfg(not(feature = "desktop"))]
-const DEFAULT_IMAGE_REPO: &str = "ghcr.io/wuli2025/polaris_coworker";
-#[cfg(not(feature = "desktop"))]
 const BUILD_REVISION_FILE: &str = "/app/polaris-build-revision";
 #[cfg(not(feature = "desktop"))]
 const BUILD_VERSION_FILE: &str = "/app/polaris-build-version";
@@ -1392,11 +1390,8 @@ struct RegistryTarget {
 }
 
 #[cfg(not(feature = "desktop"))]
-fn image_repo_and_tag() -> (String, String) {
-    (
-        nonempty_env("POLARIS_IMAGE_REPO").unwrap_or_else(|| DEFAULT_IMAGE_REPO.into()),
-        nonempty_env("POLARIS_TAG").unwrap_or_else(|| "latest".into()),
-    )
+fn image_repo_and_tag() -> Result<(String, String), String> {
+    crate::runtime::deploy::image_ref_from_env()
 }
 
 #[cfg(not(feature = "desktop"))]
@@ -1527,7 +1522,7 @@ fn image_build_labels(config: &Value) -> Result<(String, String), String> {
 
 #[cfg(not(feature = "desktop"))]
 fn docker_registry_target() -> Result<RegistryTarget, String> {
-    let (repo, tag) = image_repo_and_tag();
+    let (repo, tag) = image_repo_and_tag()?;
     let (api, name, ghcr) = registry_endpoint(&repo)?;
     let token = if ghcr {
         let resp = registry_agent()
@@ -2489,6 +2484,7 @@ fn dispatch_sync(cmd: &str, a: &Args, app: AppHandle) -> Result<Value, String> {
         // docker_status:App 只检查隔离 updater 的 URL/token 是否配置；它永不探测 docker.sock。
         "docker_status" => {
             let (enabled, service, script) = docker_updater_bits();
+            let (repo, tag) = image_repo_and_tag()?;
             ok(json!({
                 "updater_enabled": enabled,
                 "updater_service": service,
@@ -2497,8 +2493,8 @@ fn dispatch_sync(cmd: &str, a: &Args, app: AppHandle) -> Result<Value, String> {
                 "current_version": current_build_version(),
                 "current_revision": current_build_revision(),
                 "boot_id": docker_build_identity().get("bootId").cloned().unwrap_or(Value::Null),
-                "current_tag": std::env::var("POLARIS_TAG").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "latest".to_string()),
-                "image_repo": std::env::var("POLARIS_IMAGE_REPO").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_IMAGE_REPO.to_string()),
+                "current_tag": tag,
+                "image_repo": repo,
             }))
         }
         // docker_check_update:只查不动 —— 逐个镜像源拉 manifest,回「当前/最新/有没有新版」。

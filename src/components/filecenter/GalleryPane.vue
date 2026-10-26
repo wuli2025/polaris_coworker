@@ -19,6 +19,7 @@ defineProps<{
   loading: boolean;
   exhausted: boolean;
   total: number;
+  error: string;
 }>();
 
 const emit = defineEmits<{
@@ -82,6 +83,7 @@ function onUpdate(start: number, end: number) {
     </RecycleScroller>
     <div class="grid-status">
       <span v-if="loading" class="grid-loading"><OrbitSpinner :size="18" /> 加载中…</span>
+      <span v-else-if="error" class="grid-empty">{{ error }}</span>
       <span v-else-if="!cards.length" class="grid-empty">该筛选下没有文件</span>
       <span v-else-if="exhausted" class="grid-done">已显示全部 {{ total.toLocaleString() }} 个</span>
     </div>

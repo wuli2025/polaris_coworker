@@ -1,7 +1,8 @@
 //! 桌面「把这台电脑设为主机」:进程内嵌 axum,只挂协作端点(/api/collab/*、/git/*、/ws、/api/health)。
 //! 不碰 kb/chat 等模块 —— 它们已由桌面 setup 初始化,这里只是给同事开一扇协作门。
 //!
-//! 端口:默认从 8484 起扫到 8494(避开 8080 —— Docker Desktop/wslrelay 常把
+//! 端口:默认从 config/deploy.json 的 8484 扫到 8494,可用
+//! POLARIS_HOST_PORT_START/END 同时改写(避开 8080 —— Docker Desktop/wslrelay 常把
 //! localhost:8080 的 IPv6 侧占掉,踩过「连到别人家服务」的坑)。
 //! 事件:内嵌服务有自己的 broadcast 频道(远端成员走 /ws 收);另起桥接任务把
 //! 事件转发给本机 Tauri UI(主机人自己的看板实时刷新)。
@@ -14,8 +15,6 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
-
-const PORT_SCAN: std::ops::Range<u16> = 8484..8495;
 
 struct Running {
     /// 启动代次:每次 start 单调递增。占位与转正/回滚都比对代次,防 ABA——
@@ -143,11 +142,13 @@ pub async fn start_core(
     let allow_lan = lan_access_enabled();
     let bind_ip: &str = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
 
+    let port_scan = crate::runtime::deploy::host_port_scan_from_env()?;
+    let scan_label = format!("{}-{}", port_scan.start(), port_scan.end());
     let mut cands: Vec<u16> = Vec::new();
     if let Some(p) = pref_port {
         cands.push(p);
     }
-    cands.extend(PORT_SCAN);
+    cands.extend(port_scan);
     let mut bound = None;
     for p in cands {
         if let Ok(l) = tokio::net::TcpListener::bind((bind_ip, p)).await {
@@ -155,7 +156,7 @@ pub async fn start_core(
             break;
         }
     }
-    let (listener, port) = bound.ok_or("端口 8484-8494 全被占用,请释放一个再试")?;
+    let (listener, port) = bound.ok_or(format!("端口 {scan_label} 全被占用,请释放一个再试"))?;
     // 把真实端口告知隧道:此前隧道默认转发 8080 而内嵌服务在 8484-8494,
     // 未设 POLARIS_TUNNEL_UPSTREAM 时远端流量会打进黑洞。
     #[cfg(feature = "collab-net")]

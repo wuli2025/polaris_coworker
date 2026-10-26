@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 文件中心工具条:视图切换 seg · 搜索 · 排序 · 功能按钮(向导/星图/盘点/归类/索引/AI 名称/盘管理)。
+ * 文件中心工具条:视图切换 seg · 搜索 · 排序 · 功能按钮(向导/星图/盘点/归类/索引/AI 名称)。
  * 自 FileCenter.vue 原样搬出;状态全在父层,这里只负责展示 + 事件上抛。
  */
 import {
@@ -52,7 +52,6 @@ const emit = defineEmits<{
   (e: "smart-cluster"): void;
   (e: "build-index"): void;
   (e: "titles"): void;
-  (e: "open-nas"): void;
 }>();
 
 function clearSearch() {
@@ -184,14 +183,6 @@ function clearSearch() {
         <OrbitSpinner v-if="llmTitling" :size="14" />
         <Sparkles v-else :size="14" :stroke-width="1.8" />
         <span>{{ llmTitling ? "整理中" : "AI 整理名称" }}</span>
-      </button>
-      <button
-        class="tool-btn"
-        title="盘管理:统一查看本机 SMB 网络盘与「互联」接入的设备盘，可直接浏览或去互联管理"
-        @click="emit('open-nas')"
-      >
-        <Server :size="14" :stroke-width="1.8" />
-        <span>盘管理</span>
       </button>
     </div>
   </div>

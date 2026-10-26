@@ -11,18 +11,40 @@ export interface PollingHandle {
   readonly active: boolean;
 }
 
-export function usePolling(fn: () => void, intervalMs: number): PollingHandle {
-  let timer: ReturnType<typeof setInterval> | null = null;
+export function usePolling(
+  fn: () => void | Promise<void>,
+  intervalMs: number
+): PollingHandle {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let wanted = false; // 逻辑开关(页面隐藏时 timer 停但 wanted 仍真)
+  let running = false;
 
-  function spin() {
-    if (timer || document.hidden) return;
-    timer = setInterval(fn, intervalMs);
-  }
   function halt() {
     if (timer) {
-      clearInterval(timer);
+      clearTimeout(timer);
       timer = null;
+    }
+  }
+  function spin() {
+    if (!wanted || running || timer || document.hidden) return;
+    // 上一轮结束后再计时，慢请求不会被 setInterval 叠成并发风暴，也不会发生旧响应
+    // 晚到后覆盖新状态。同步 fn 同样沿用这个节拍。
+    timer = setTimeout(() => {
+      timer = null;
+      void run();
+    }, intervalMs);
+  }
+  async function run() {
+    if (!wanted || running || document.hidden) return;
+    running = true;
+    try {
+      await fn();
+    } catch (error) {
+      // 轮询属于后台刷新；单次失败不应产生 unhandled rejection 或永久停表。
+      console.error("[usePolling] poll failed", error);
+    } finally {
+      running = false;
+      spin();
     }
   }
   function onVisibility() {
@@ -30,8 +52,7 @@ export function usePolling(fn: () => void, intervalMs: number): PollingHandle {
     if (document.hidden) {
       halt();
     } else {
-      fn(); // 回前台立刻补一次,别等下个周期
-      spin();
+      void run(); // 回前台立刻补一次,别等下个周期
     }
   }
 
@@ -41,8 +62,7 @@ export function usePolling(fn: () => void, intervalMs: number): PollingHandle {
     start() {
       if (wanted) return;
       wanted = true;
-      fn();
-      spin();
+      void run();
     },
     stop() {
       wanted = false;

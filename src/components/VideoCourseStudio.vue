@@ -660,9 +660,11 @@ watch(sending, async (now, before) => {
 });
 
 // 规划中也轮询，让文件一就绪就显示(共享轮询:后台暂停/回前台补拉/卸载自清)
-const poller = usePolling(() => {
-  if (phase.value === "executing") loadOutputs();
-  loadPlanFiles();
+const poller = usePolling(async () => {
+  await Promise.all([
+    loadPlanFiles(),
+    phase.value === "executing" ? loadOutputs() : Promise.resolve(),
+  ]);
 }, 4000);
 watch(phase, (p) => {
   if (p === "planning" || p === "executing") poller.start();

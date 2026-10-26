@@ -30,6 +30,8 @@ RUN npm ci
 COPY index.html vite.config.ts tsconfig.json tsconfig.node.json ./
 COPY src ./src
 COPY public ./public
+# src/config/deploy.ts 在编译期读取仓库根的这份 JSON。
+COPY config/deploy.json ./config/deploy.json
 # build = vue-tsc --noEmit && vite build → dist/
 RUN npm run build
 
@@ -57,6 +59,9 @@ COPY src-tauri ./src-tauri
 #   (`couldn't read src/../../docs/beam-guide.html`)—— 2026-07-28 实测踩到。
 #   新增跨出 src-tauri 的 include_* 时,这里要跟着加。
 COPY docs/beam-guide.html ./docs/beam-guide.html
+# deploy.rs 用 include_str!("../../../../config/deploy.json")。源码在
+# /build/src-tauri/.../deploy.rs 时，这份文件必须在 /build/config/deploy.json。
+COPY config/deploy.json ./config/deploy.json
 WORKDIR /build/src-tauri
 # ★ 关键：polaris-server 的 [[bin]] 不在主包（tauri bundler 连坐问题，47d1e0c），
 #   而在 workspace 成员 crates/polaris-cli；它依赖

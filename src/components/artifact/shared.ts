@@ -3,6 +3,7 @@
  * 全部从 ArtifactEditor.vue 原样搬移，仅把对模块级 ref 的依赖改成显式入参，行为不变。
  */
 import { Image as ImageIcon, Type, List, Table, Frame } from "@lucide/vue";
+import { defaultCanvas, overlayCss, type CanvasConfig } from "./canvasConfig";
 
 export type Mode = "visual" | "code";
 // 工具（Figma 式底部工具条）：select=点选/框选, hand=抓手, 其余=拖拽画出元素
@@ -152,29 +153,14 @@ export function injectEditorStyle(d: Document) {
 /** 编辑器覆盖层（选中框/手柄/参考线/框选橡皮筋/测距）注入；onHandleDown = 手柄按下开始缩放 */
 export function ensureOverlay(
   d: Document,
-  onHandleDown: (e: PointerEvent, dir: string) => void
+  onHandleDown: (e: PointerEvent, dir: string) => void,
+  chrome: CanvasConfig = defaultCanvas,
 ): HTMLElement | null {
   if (!d.getElementById("__objcss")) {
     const st = d.createElement("style");
     st.id = "__objcss";
-    /* Figma 视觉语言: #0d99ff 选中蓝 / #f24822 智能参考线红;
-       所有描边与手柄尺寸除以 --edscale(画布缩放), 保证任何缩放下都是屏幕 1px/8px 观感 */
-    st.textContent = `
-      :root{--edscale:1;}
-      #__obj{position:fixed;z-index:2147483600;pointer-events:none;border:calc(1.25px/var(--edscale)) solid #0d99ff;}
-      #__obj .__h{position:absolute;width:calc(9px/var(--edscale));height:calc(9px/var(--edscale));background:#fff;border:calc(1.25px/var(--edscale)) solid #0d99ff;border-radius:calc(1.5px/var(--edscale));pointer-events:auto;box-shadow:0 0 calc(3px/var(--edscale)) rgba(0,0,0,.18);}
-      #__obj .__h:hover{background:#0d99ff;}
-      #__sz{position:absolute;left:50%;top:100%;transform:translate(-50%,calc(6px/var(--edscale)));background:#0d99ff;color:#fff;font:500 calc(11px/var(--edscale))/1.5 -apple-system,'Segoe UI',sans-serif;padding:calc(2px/var(--edscale)) calc(7px/var(--edscale));border-radius:calc(4px/var(--edscale));white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums;}
-      .__hov{outline:calc(2px/var(--edscale)) solid rgba(13,153,255,.65)!important;outline-offset:0;cursor:move;}
-      #__gv{position:fixed;top:0;bottom:0;width:0;border-left:calc(1px/var(--edscale)) solid #f24822;z-index:2147483599;pointer-events:none;display:none;}
-      #__gh{position:fixed;left:0;right:0;height:0;border-top:calc(1px/var(--edscale)) solid #f24822;z-index:2147483599;pointer-events:none;display:none;}
-      .__msel{outline:calc(1.5px/var(--edscale)) solid #0d99ff!important;outline-offset:0;}
-      #__rb{position:fixed;border:calc(1px/var(--edscale)) solid rgba(13,153,255,.9);background:rgba(13,153,255,.08);z-index:2147483601;pointer-events:none;display:none;}
-      #__meas{position:fixed;inset:0;pointer-events:none;z-index:2147483602;display:none;}
-      #__meas .__mlh{position:absolute;height:calc(1px/var(--edscale));background:#f24822;display:none;}
-      #__meas .__mlv{position:absolute;width:calc(1px/var(--edscale));background:#f24822;display:none;}
-      #__meas .__mt{position:absolute;transform:translate(-50%,-50%);background:#f24822;color:#fff;font:500 calc(10.5px/var(--edscale))/1.6 -apple-system,'Segoe UI',sans-serif;padding:calc(1px/var(--edscale)) calc(5px/var(--edscale));border-radius:calc(3px/var(--edscale));white-space:nowrap;display:none;font-variant-numeric:tabular-nums;}
-    `;
+    /* 描边与手柄尺寸除以 --edscale，任何缩放下都保持屏幕上的细线。颜色来自画布档案。 */
+    st.textContent = overlayCss(chrome);
     d.head?.appendChild(st);
   }
   // 磁吸对齐参考线（拖动元素贴近页面中线时亮起）+ 框选橡皮筋

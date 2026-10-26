@@ -1,0 +1,12 @@
+# iroh-relay 1.0.2. Unlike the old example, HTTPS/QUIC binds belong under [tls].
+enable_relay = true
+http_bind_addr = "127.0.0.1:3340"
+enable_quic_addr_discovery = true
+enable_metrics = false
+
+[tls]
+https_bind_addr = "0.0.0.0:8443"
+quic_bind_addr = "0.0.0.0:7842"
+cert_mode = "Manual"
+manual_cert_path = "/etc/polaris-relay/certs/relay.crt"
+manual_key_path = "/etc/polaris-relay/certs/relay.key"

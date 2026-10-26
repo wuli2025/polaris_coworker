@@ -46,6 +46,16 @@ export function deviceId(): string {
   return id;
 }
 
+/** 给电脑弹窗看的设备名(「谁在请求连接」):取 UA 里的机型/系统,拿不到就是「手机」。 */
+export function deviceName(): string {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const android = /Android[^;)]*;\s*([^;)]+?)(?:\s+Build|\))/.exec(ua);
+  if (android?.[1]) return `${android[1].trim()}(Android 手机)`;
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/iPad/.test(ua)) return "iPad";
+  return "手机";
+}
+
 export interface CollabUser {
   id?: number;
   username: string;
@@ -503,6 +513,7 @@ export const collab = {
     post<AuthResult>("/api/collab/login_assertion", {
       assertion,
       deviceId: deviceId(),
+      deviceName: deviceName(),
     }),
   /** 云端登录:用户名**或邮箱** + 密码 → 身份断言 */
   authorityLogin: (url: string, a: { username: string; password: string }) =>

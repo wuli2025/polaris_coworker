@@ -25,7 +25,6 @@ import OrbitSpinner from "./icons/OrbitSpinner.vue";
 import {
   files as fc,
   artifacts as artifactsApi,
-  invoke,
   type FileOverview,
   type FileCard,
   type FcCluster,
@@ -36,6 +35,14 @@ import { useFileTasksStore } from "../stores/fileTasks";
 import { loadRemoteSources, type RemoteSource } from "../features/interconnect/remoteSources";
 import { prewarmScan, invalidateScanPrewarm } from "../lib/scanPrewarm";
 import { GLYPHS, nameOf, type ViewKind } from "./filecenter/shared";
+import {
+  applyFacet,
+  clearClusterNav,
+  drillOrSelect,
+  selectClusterFiles,
+  type ClusterNav,
+} from "./filecenter/nav";
+import { errMsg } from "../lib/err";
 // 常驻子组件(默认画廊视图链路,同步解析)
 import FcBanner from "./filecenter/FcBanner.vue";
 import FcToolbar from "./filecenter/FcToolbar.vue";
@@ -51,9 +58,6 @@ const RemotePane = defineAsyncComponent(() => import("./filecenter/RemotePane.vu
 // 核心层 = 整套知识库(llmwiki)本体:点「核心层」tab 直接内嵌完整知识库,体验与独立知识库一致。
 // 按需加载,只在切到核心层时才挂载、初始化。
 const WikiBrowse = defineAsyncComponent(() => import("./WikiBrowse.vue"));
-// 盘管理:NAS 网络盘的记忆与一键映射,按需加载(只在点开时才挂载)。
-const NasManager = defineAsyncComponent(() => import("./NasManager.vue"));
-const nasOpen = ref(false);
 
 const app = useAppStore();
 const wiz = useWizardStore();
@@ -109,87 +113,16 @@ function pickRemote(s: RemoteSource) {
   view.value = "remote";
 }
 
-function browseRemoteFromManager(source: RemoteSource) {
-  nasOpen.value = false;
-  pickRemote(source);
-}
-
-function openInterconnectFromManager() {
-  nasOpen.value = false;
-  app.setView("interconnect");
-}
-
-// ── 核心层(知识体系):个人=知识网/聚类,企业=Schema-Guided 抽出的实体关系三元组 ──
-interface OntoTypeLite { id: string; name: string; hint: string }
-interface OntoSchema {
-  id: string;
-  name: string;
-  industry: string;
-  source: string;
-  desc: string;
-  entities: OntoTypeLite[];
-  relations: OntoTypeLite[];
-  triples: number;
-}
-interface OntoTriple {
-  subject: string;
-  subjectType: string;
-  predicate: string;
-  object: string;
-  objectType: string;
-  confidence: number;
-  sourceFile: string;
-}
-const ontoSchemas = ref<OntoSchema[]>([]);
-const ontoTotal = ref(0);
-const ontoLoading = ref(false);
-const openSchema = ref<string>("");
-const schemaTriples = ref<OntoTriple[]>([]);
-const triplesLoading = ref(false);
-async function loadCore() {
-  ontoLoading.value = true;
-  try {
-    const ov: any = await invoke("ontology_overview");
-    ontoSchemas.value = ov.schemas ?? [];
-    ontoTotal.value = ov.totalTriples ?? 0;
-  } catch {
-    ontoSchemas.value = [];
-    ontoTotal.value = 0;
-  } finally {
-    ontoLoading.value = false;
-  }
-}
-async function toggleSchema(id: string) {
-  if (openSchema.value === id) {
-    openSchema.value = "";
-    return;
-  }
-  openSchema.value = id;
-  triplesLoading.value = true;
-  schemaTriples.value = [];
-  try {
-    schemaTriples.value = await invoke<OntoTriple[]>("ontology_triples", { schemaId: id, limit: 200 });
-  } catch {
-    schemaTriples.value = [];
-  } finally {
-    triplesLoading.value = false;
-  }
-}
-const ontoSchemasWithData = computed(() => ontoSchemas.value.filter((s) => s.triples > 0));
-function openFullKb() {
-  app.setView("wiki");
-}
-void loadCore; void toggleSchema; void ontoSchemasWithData; void openFullKb; void ontoLoading; void ontoTotal; // 旧核心层视图暂未挂载,保留能力
-
 const overview = ref<FileOverview | null>(null);
+const overviewErr = ref("");
+const gridErr = ref("");
 const cards = ref<FileCard[]>([]);
 const page = ref(0);
 const total = ref(0);
 const loading = ref(false);
 const exhausted = ref(false);
-// reset 请求撞上飞行中的分页加载时,不能直接丢弃(否则归类/盘点完成的 watch 调 loadGrid(true)
-// 会被早退,filter 已清空但网格残留旧数据)。先记下,等当前加载收尾立刻补跑一次重载。
-const pendingReset = ref(false);
+// 筛选重载时递增,画廊/列表据此回到顶部。分页追加不递增,避免把用户从正在看的位置弹走。
+const scrollEpoch = ref(0);
 
 const activeKind = ref<string | null>(null);
 const activeLang = ref<string | null>(null);
@@ -347,9 +280,10 @@ function onGalleryRange(start: number, end: number) {
     if (c && c.thumbable && !thumbCache.has(c.abspath)) fetchThumb(c);
   }
 }
-// 滚到底(RecycleScroller 在末项进入缓冲区时触发,配合 buffer 提前预载)→ 续翻下一页。
-function onGridEnd() {
-  if (view.value === "gallery" || view.value === "list") loadGrid(false);
+// 滚到底续翻下一页。画廊和列表同时挂着(v-show),隐藏的那个高度为 0,
+// 缓冲区仍可能把末项渲染出来并冒出 scroll-end。只接受当前视图的那一个。
+function onGridEnd(from: "gallery" | "list") {
+  if (view.value === from) loadGrid(false);
 }
 // 内容区(.fc-body)挂载/卸载时挂上/摘下 ResizeObserver:量宽度供画廊算列数。
 // .fc-body 在空库时不渲染,故不能只在 onMounted 挂一次——用 watch 跟随其出现。
@@ -400,16 +334,15 @@ const clusterColor = computed<Record<number, FcCluster>>(() => {
 
 // ───────────────────────── 语义文件夹(父层只留筛选编排要用的部分) ─────────────────────────
 const allClusters = computed<FcCluster[]>(() => overview.value?.clusters ?? []);
-function hasChildren(id: number): boolean {
-  return allClusters.value.some((c) => c.parent === id);
-}
 
 // ───────────────────────── 加载 ─────────────────────────
 async function loadOverview() {
   try {
     overview.value = await fc.overview(null);
-  } catch {
+    overviewErr.value = "";
+  } catch (e) {
     overview.value = null;
+    overviewErr.value = errMsg(e);
   }
 }
 
@@ -432,98 +365,125 @@ async function ensureLangBackfill() {
   }
 }
 
+// 每次真正发出的网格请求一个号。后发的筛选作废先发的响应,
+// 避免「先点了图片、又点了文档,慢的图片结果后到把文档盖掉」。
+let gridGen = 0;
+// 语义检索同样只认最后一次。筛选一变就作废进行中的检索,免得慢响应把结果带重新打开。
+let semGen = 0;
 async function loadGrid(reset = false) {
-  if (loading.value) {
-    // 飞行中又来了重载请求:记下,等收尾补跑(分页 loadGrid(false) 撞上不算,无需重载)。
-    if (reset) pendingReset.value = true;
-    return;
-  }
+  if (!reset && (loading.value || exhausted.value)) return;
+  const gen = ++gridGen;
   if (reset) {
     page.value = 0;
     cards.value = [];
     exhausted.value = false;
+    gridErr.value = "";
+    scrollEpoch.value += 1;
   }
-  if (exhausted.value) return;
+  const requestedPage = page.value;
+  const requested = {
+    clusterId: activeCluster.value,
+    kind: activeKind.value,
+    lang: activeLang.value,
+    sort: sort.value,
+    query: searchText.value.trim() || null,
+  };
   loading.value = true;
   try {
     const res = await fc.grid({
       root: null,
-      clusterId: activeCluster.value,
-      kind: activeKind.value,
-      lang: activeLang.value,
-      sort: sort.value,
-      query: searchText.value.trim() || null,
-      page: page.value,
+      ...requested,
+      page: requestedPage,
       pageSize: 60,
     });
+    if (gen !== gridGen) return;
     total.value = res.total;
     cards.value = reset ? res.items : cards.value.concat(res.items);
     if (res.items.length < res.pageSize || cards.value.length >= res.total) {
       exhausted.value = true;
     } else {
-      page.value += 1;
+      page.value = requestedPage + 1;
     }
     warmVisible();
-  } catch {
-    /* 静默:空库时网格为空 */
+  } catch (e) {
+    if (gen !== gridGen) return;
+    gridErr.value = errMsg(e);
+    exhausted.value = true;
   } finally {
-    loading.value = false;
-    // 加载期间有被搁置的重载请求(filter 已变)→ 用最新 filter 重跑,覆盖刚拼进来的旧数据。
-    if (pendingReset.value) {
-      pendingReset.value = false;
-      loadGrid(true);
-    }
+    if (gen === gridGen) loading.value = false;
   }
 }
 
 function applyFilters() {
+  // 文件名筛选变了,进行中的语义检索作废,免得慢响应把刚收起的结果带又打开。
+  semGen += 1;
+  semBusy.value = false;
   semActive.value = false;
   loadGrid(true);
 }
 
-// 过滤切换
+function clusterNav(): ClusterNav {
+  return {
+    folderPath: folderPath.value,
+    cluster: activeCluster.value,
+    kind: activeKind.value,
+    lang: activeLang.value,
+    reload: false,
+    showGallery: false,
+  };
+}
+function applyNav(next: ClusterNav) {
+  folderPath.value = next.folderPath;
+  activeCluster.value = next.cluster;
+  activeKind.value = next.kind;
+  activeLang.value = next.lang;
+  if (next.showGallery) view.value = "gallery";
+  if (next.reload) applyFilters();
+}
+
+// 过滤切换。类型 / 语言的数字是整库的，选中时退出主题，避免「胶囊写着 1 个、格子却是空的」。
 function pickKind(k: string | null) {
-  activeKind.value = activeKind.value === k ? null : k;
-  applyFilters();
+  applyNav(applyFacet(clusterNav(), "kind", k));
 }
 function pickLang(l: string | null) {
-  activeLang.value = activeLang.value === l ? null : l;
-  applyFilters();
+  applyNav(applyFacet(clusterNav(), "lang", l));
 }
 
 // 点一张语义文件夹卡片:有子主题 → 下钻;否则(叶/无子)→ 选中筛选画廊。
 function openFolder(c: FcCluster) {
-  if (c.parent === 0 && hasChildren(c.id)) {
-    folderPath.value = [c.id];
-    activeCluster.value = null;
-    activeKind.value = null;
-  } else {
-    activeKind.value = null;
-    activeCluster.value = c.id;
-    view.value = "gallery";
-    applyFilters();
-  }
+  applyNav(drillOrSelect(clusterNav(), allClusters.value, c));
 }
 // 看某主题下的全部文件(不再细分子主题)。
 function viewWholeFolder(c: FcCluster) {
-  activeKind.value = null;
-  activeCluster.value = c.id;
-  view.value = "gallery";
-  applyFilters();
+  applyNav(selectClusterFiles(clusterNav(), c));
 }
 // 回到顶层主题。
 function folderHome() {
-  folderPath.value = [];
-  activeCluster.value = null;
-  applyFilters();
+  applyNav(clearClusterNav(clusterNav()));
+}
+function reloadLibrary() {
+  loadOverview();
+  loadGrid(true);
 }
 function setSort(s: typeof sort.value) {
   sort.value = s;
   applyFilters();
 }
+// 顶栏搜索是全库找文件。留着「照片」这种主题筛选的话，搜「合同」会得到空格子，
+// 回车的语义结果却能搜到，两边对不上。一输入就放开主题 / 类型 / 语言。
+function widenForSearch() {
+  if (!searchText.value.trim()) return;
+  activeCluster.value = null;
+  activeKind.value = null;
+  activeLang.value = null;
+  folderPath.value = [];
+}
 function onSearchInput() {
   if (searchTimer) clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => applyFilters(), 240);
+  searchTimer = setTimeout(() => {
+    widenForSearch();
+    applyFilters();
+  }, 240);
 }
 
 // ───────────────────────── 盘点(扫描 + 选目录 + 建库)─────────────────────────
@@ -572,17 +532,22 @@ async function resetTitles() {
 
 // ───────────────────────── 语义检索 ─────────────────────────
 async function runSemantic() {
-  if (semBusy.value) return; // 防并发:快速连按会让先发的慢响应后到、覆盖新词的结果
+  if (searchTimer) clearTimeout(searchTimer);
+  widenForSearch();
   const q = searchText.value.trim();
+  const gen = ++semGen;
   if (!q) {
     semActive.value = false;
     semHits.value = [];
+    semBusy.value = false;
     return;
   }
+  loadGrid(true);
   semBusy.value = true;
   semActive.value = true;
   try {
     const r = await fc.search(q, 24, "hybrid");
+    if (gen !== semGen) return;
     // 去重到「文件」粒度(同文件多 chunk 命中只留最高分一条)
     const byPath = new Map<string, SemHit>();
     for (const h of r.hits) {
@@ -599,10 +564,11 @@ async function runSemantic() {
     }
     semHits.value = Array.from(byPath.values()).slice(0, 16);
   } catch (e: any) {
+    if (gen !== semGen) return;
     semHits.value = [];
     flashOp(`检索失败:${e?.message ?? e}`);
   } finally {
-    semBusy.value = false;
+    if (gen === semGen) semBusy.value = false;
   }
 }
 function clearSemantic() {
@@ -727,15 +693,6 @@ onBeforeUnmount(() => {
       @smart-cluster="doSmartCluster"
       @build-index="buildIndex"
       @titles="doTitlesLlm"
-      @open-nas="nasOpen = true"
-    />
-
-    <!-- 盘管理:本机 SMB 与互联设备盘共用一个入口 -->
-    <NasManager
-      v-if="nasOpen"
-      @close="nasOpen = false"
-      @browse-remote="browseRemoteFromManager"
-      @open-interconnect="openInterconnectFromManager"
     />
 
     <!-- AI 整理名称进度 -->
@@ -821,6 +778,13 @@ onBeforeUnmount(() => {
     <RemotePane v-else-if="view === 'remote' && remoteSel" :source="remoteSel" :open-tick="remoteTick" />
 
     <!-- 空库引导 -->
+    <div v-else-if="!hasFiles && overviewErr" class="fc-empty glass">
+      <div class="empty-orb"><FolderSearch :size="30" :stroke-width="1.3" /></div>
+      <div class="empty-title">文件库没有读出来</div>
+      <div class="empty-sub">{{ overviewErr }}</div>
+      <button class="empty-cta" @click="reloadLibrary">重试</button>
+    </div>
+
     <div v-else-if="!hasFiles" class="fc-empty glass">
       <div class="empty-orb"><FolderSearch :size="30" :stroke-width="1.3" /></div>
       <div class="empty-title">文件中心还是空的</div>
@@ -860,6 +824,7 @@ onBeforeUnmount(() => {
       <!-- 画廊(默认视图,常驻同步解析;v-show 保活滚动位置)-->
       <GalleryPane
         v-show="view === 'gallery'"
+        :key="'g' + scrollEpoch"
         :cards="cards"
         :cell-h="GALLERY_CELL_H"
         :cols="galleryCols"
@@ -869,8 +834,9 @@ onBeforeUnmount(() => {
         :loading="loading"
         :exhausted="exhausted"
         :total="total"
+        :error="gridErr"
         @range="onGalleryRange"
-        @end="onGridEnd"
+        @end="onGridEnd('gallery')"
         @open="openDetail"
       />
 
@@ -891,10 +857,14 @@ onBeforeUnmount(() => {
       <ListPane
         v-if="listVisited"
         v-show="view === 'list'"
+        :key="'l' + scrollEpoch"
         :cards="cards"
         :cluster-by-id="clusterColor"
         :loading="loading"
-        @end="onGridEnd"
+        :exhausted="exhausted"
+        :total="total"
+        :error="gridErr"
+        @end="onGridEnd('list')"
         @open="openDetail"
       />
     </div>
@@ -905,7 +875,7 @@ onBeforeUnmount(() => {
       :cluster-by-id="clusterColor"
       :seed-thumb="detailSeed"
       @close="closeDetail"
-      @msg="opMsg = $event"
+      @msg="flashOp"
     />
 
     <!-- 连不上的根(群晖 NAS / 拔掉的外置盘)温和提示框:盘点完成后弹出,可重试 / 知道了 -->

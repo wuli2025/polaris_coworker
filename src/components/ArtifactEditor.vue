@@ -30,6 +30,9 @@ import {
   serializeDoc, buildThumbDoc, injectEditorStyle, ensureOverlay,
   positionOverlayDom, showGuides as showGuidesDom, clearMeasureDom, drawMeasureDom,
 } from "./artifact/shared";
+import {
+  STAGE_HEIGHT, STAGE_WIDTH, appendHistory, defaultCanvas, fitScaleFor, scaleZoom, stepZoom,
+} from "./artifact/canvasConfig";
 import ArtifactRail from "./artifact/ArtifactRail.vue";
 import ArtifactInspector from "./artifact/ArtifactInspector.vue";
 import ArtifactBubbleBar from "./artifact/ArtifactBubbleBar.vue";
@@ -120,15 +123,15 @@ const zoom = ref(1); // 用户倍率
 const fitScale = ref(1);
 const scale = computed(() => +(fitScale.value * zoom.value).toFixed(3));
 const stageStyle = computed(() => ({
-  width: "1280px",
-  height: "720px",
+  width: STAGE_WIDTH + "px",
+  height: STAGE_HEIGHT + "px",
   transform: `scale(${scale.value})`,
 }));
 // 舞台外包一层「按缩放后尺寸占位」的壳: transform 不改变布局尺寸, 直接放 flex 里
 // 放大后画布滚动区不会跟着变大(左上还够不着)。壳的宽高 = 视觉尺寸 → 滚动/居中都正确。
 const stageWrapStyle = computed(() => ({
-  width: Math.round(1280 * scale.value) + "px",
-  height: Math.round(720 * scale.value) + "px",
+  width: Math.round(STAGE_WIDTH * scale.value) + "px",
+  height: Math.round(STAGE_HEIGHT * scale.value) + "px",
 }));
 
 const dirty = computed(() => artifacts.dirty);
@@ -227,7 +230,7 @@ function onFrameLoad() {
   ensureOverlay(d, startResize);
   clearSel();
   // 输入即脏
-  inputHandler = () => { if (!artifacts.dirty) artifacts.markDirty(true); refreshSel(); pushHistory(600); };
+  inputHandler = () => { if (!artifacts.dirty) artifacts.markDirty(true); refreshSel(); pushHistory(defaultCanvas.inputDebounceMs); };
   d.addEventListener("input", inputHandler, true);
   // 编辑时拦掉 deck 自带的 ←/→ 翻页；Esc 退选/退出文字编辑；Delete 删元素；
   // Ctrl+Z/Y 统一撤销重做；Ctrl+C/V/D 复制粘贴元素；方向键微调位置
@@ -346,7 +349,7 @@ function onFrameLoad() {
     zoomAt(
       sr2.left - cr.left + e.clientX * scale.value,
       sr2.top - cr.top + e.clientY * scale.value,
-      e.deltaY < 0 ? 1.12 : 1 / 1.12
+      e.deltaY < 0 ? defaultCanvas.wheelZoomFactor : 1 / defaultCanvas.wheelZoomFactor
     );
   };
   d.addEventListener("wheel", wheelGuard, { passive: false, capture: true });
@@ -725,11 +728,11 @@ function insertNode(el: HTMLElement, w: number, h: number | null) {
   el.style.boxSizing = "border-box";
   // 普通网页可能已滚动：插到当前可视区中心而不是页顶
   const scy = slide.tagName === "BODY" ? (win()?.scrollY || 0) : 0;
-  el.style.left = Math.round((1280 - w) / 2) + "px";
-  el.style.top = Math.round(scy + (720 - (h ?? 80)) / 2) + "px";
+  el.style.left = Math.round((STAGE_WIDTH - w) / 2) + "px";
+  el.style.top = Math.round(scy + (STAGE_HEIGHT - (h ?? 80)) / 2) + "px";
   el.style.width = w + "px";
   if (h != null) el.style.height = h + "px";
-  el.style.zIndex = "40";
+  el.style.zIndex = String(defaultCanvas.insertZ);
   slide.appendChild(el);
   selectEl(el);
   artifacts.markDirty(true);
@@ -766,26 +769,25 @@ function onImagePicked(e: Event) {
     const probe = new Image();
     probe.onload = () => {
       const ratio = probe.naturalHeight / (probe.naturalWidth || 1);
-      const w = 360;
-      insertNode(img, w, Math.round(w * ratio) || 240);
+      const w = defaultCanvas.imageInsertWidth;
+      insertNode(img, w, Math.round(w * ratio) || defaultCanvas.imageFallbackHeight);
     };
-    probe.onerror = () => insertNode(img, 360, 240);
+    probe.onerror = () => insertNode(img, defaultCanvas.imageInsertWidth, defaultCanvas.imageFallbackHeight);
     probe.src = src;
   };
   rd.readAsDataURL(f);
 }
-function afterFmt() { artifacts.markDirty(true); refreshSel(); pushHistory(400); }
+function afterFmt() { artifacts.markDirty(true); refreshSel(); pushHistory(defaultCanvas.formatDebounceMs); }
 
 // ───────── 统一撤销/重做 ─────────
 function pushHistoryNow() {
   if (restoring || isTextDoc.value) return;
   buildLayers(); // 图层树跟着每次结构快照同步
   const snap = serialize();
-  const top = history.value[hIndex.value];
-  if (top && top.html === snap) return; // 没变不重复记
-  history.value = history.value.slice(0, hIndex.value + 1);
-  history.value.push({ html: snap, slide: cur.value });
-  if (history.value.length > 50) history.value.shift();
+  const base = history.value.slice(0, hIndex.value + 1);
+  const next = appendHistory(base, { html: snap, slide: cur.value }, defaultCanvas.historyLimit, (a, b) => a.html === b.html);
+  if (next === base) return; // 没变不重复记
+  history.value = next.slice();
   hIndex.value = history.value.length - 1;
 }
 /** debounceMs>0：连续输入/连点格式钮合并成一步 */
@@ -1208,7 +1210,7 @@ function endDraw(e: PointerEvent) {
   el.style.top = Math.round((clicked ? e.clientY : r.y) - sr.top) + "px";
   el.style.width = w + "px";
   if (kind !== "text" || (!clicked && r.h >= 24)) el.style.height = h + "px";
-  el.style.zIndex = "40";
+  el.style.zIndex = String(defaultCanvas.insertZ);
   slide.appendChild(el);
   setTool("select");
   selectEl(el);
@@ -1303,7 +1305,7 @@ function zoomAt(px: number, py: number, factor: number) {
   const c = canvasEl.value;
   if (!c) return;
   const old = scale.value;
-  zoom.value = Math.min(4, Math.max(0.1, +(zoom.value * factor).toFixed(4)));
+  zoom.value = scaleZoom(zoom.value, factor);
   nextTick(() => {
     const k = scale.value / old;
     if (k === 1) return;
@@ -1317,7 +1319,8 @@ function onCanvasWheel(e: WheelEvent) {
   const c = canvasEl.value;
   if (!c) return;
   const r = c.getBoundingClientRect();
-  zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+  const wheel = defaultCanvas.wheelZoomFactor;
+  zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? wheel : 1 / wheel);
 }
 
 // ───────── 查找替换（源码 / Markdown / 纯文本）─────────
@@ -1405,7 +1408,7 @@ async function save(): Promise<boolean> {
   const ok = await artifacts.saveContent(out);
   if (ok) {
     justSaved.value = true;
-    setTimeout(() => (justSaved.value = false), 1800);
+    setTimeout(() => (justSaved.value = false), defaultCanvas.saveFlashMs);
   }
   return ok;
 }
@@ -1418,7 +1421,7 @@ async function updatePptx() {
   const ok = await artifacts.exportPptx();
   if (ok) {
     justExported.value = true;
-    setTimeout(() => (justExported.value = false), 2600);
+    setTimeout(() => (justExported.value = false), defaultCanvas.exportFlashMs);
   }
 }
 function exit() {
@@ -1430,13 +1433,10 @@ function exit() {
 function computeFit() {
   const el = canvasEl.value;
   if (!el) return;
-  const pad = 100; // 画布 padding 44×2 + 呼吸空隙, 适应缩放时不出滚动条
-  const fw = (el.clientWidth - pad) / 1280;
-  const fh = (el.clientHeight - pad) / 720;
-  fitScale.value = Math.max(0.15, Math.min(fw, fh));
+  fitScale.value = fitScaleFor(el.clientWidth, el.clientHeight);
 }
-function zoomIn() { zoom.value = Math.min(4, +(zoom.value * 1.25).toFixed(3)); }
-function zoomOut() { zoom.value = Math.max(0.1, +(zoom.value / 1.25).toFixed(3)); }
+function zoomIn() { zoom.value = stepZoom(zoom.value, "in"); }
+function zoomOut() { zoom.value = stepZoom(zoom.value, "out"); }
 function zoomFit() { zoom.value = 1; computeFit(); }
 
 let ro: ResizeObserver | null = null;
@@ -1482,7 +1482,7 @@ onMounted(() => {
   window.addEventListener("pointerdown", closeCtx);
   ro = new ResizeObserver(() => computeFit());
   if (canvasEl.value) ro.observe(canvasEl.value);
-  hintTimer = window.setTimeout(() => (hintOn.value = false), 9000);
+  hintTimer = window.setTimeout(() => (hintOn.value = false), defaultCanvas.hintMs);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);

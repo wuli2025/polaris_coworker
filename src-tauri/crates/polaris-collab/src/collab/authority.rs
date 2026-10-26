@@ -764,7 +764,16 @@ fn stamp_owner_uid(role: &str, uid: &str) {
 ///  · 设备被本机撤销过(peer_grants.revoked)→ 一律拒,连主人本人的设备也拒 ——
 ///    「丢了电脑」的应急撤销必须比「我是主人」优先,否则捡到电脑的人照样能进。
 pub fn login_with_assertion(assertion: &str, device_id: &str) -> Result<(User, String), String> {
-    login_with_assertion_ex(assertion, device_id, false)
+    login_with_assertion_ex(assertion, device_id, "", false)
+}
+
+/// 同 [`login_with_assertion`],多带一个设备自报名(弹窗确认时给主人看「谁在敲门」)。
+pub fn login_with_assertion_named(
+    assertion: &str,
+    device_id: &str,
+    device_name: &str,
+) -> Result<(User, String), String> {
+    login_with_assertion_ex(assertion, device_id, device_name, false)
 }
 
 /// **本机控制台**版的同一件事:用户就坐在这台机器前,在桌面 App 里亲手填的邮箱验证码。
@@ -776,12 +785,13 @@ pub fn login_with_assertion_local(
     assertion: &str,
     device_id: &str,
 ) -> Result<(User, String), String> {
-    login_with_assertion_ex(assertion, device_id, true)
+    login_with_assertion_ex(assertion, device_id, "", true)
 }
 
 fn login_with_assertion_ex(
     assertion: &str,
     device_id: &str,
+    device_name: &str,
     local_console: bool,
 ) -> Result<(User, String), String> {
     let claims = verify_assertion(assertion)?;
@@ -821,6 +831,23 @@ fn login_with_assertion_ex(
     // auto_grant_self 对已有契约是 no-op,不会把用户调过的档冲回默认值。
     if mine_now && !dev.is_empty() {
         let first = !super::grants::any_granted().unwrap_or(false);
+        // 有人坐在这台电脑前(桌面壳挂着)且这是一台**从没见过**的设备:不再静默放进来再冷静一天,
+        // 而是挂起成待确认请求,电脑上弹窗问主人。本机控制台登录与本机自己的 NodeId 不拦 ——
+        // 那就是主人本人。第一台设备同理(装机时没有「另一台」可以弹窗)。
+        let is_self_node = db::meta_get("host_node_id").is_some_and(|me| !me.is_empty() && me == dev);
+        if !local_console
+            && !first
+            && !is_self_node
+            && super::approvals::ui_attached()
+            && matches!(super::grants::get(dev), Ok(None))
+        {
+            return Err(super::approvals::request(
+                dev,
+                &claims.uid,
+                &user.display_name,
+                device_name,
+            ));
+        }
         match super::grants::auto_grant_self(dev, &claims.uid, &user.display_name, first) {
             Ok((g, true)) if g.in_cooldown() => {
                 db::audit(
@@ -1125,6 +1152,38 @@ mod tests {
         assert!(!token.is_empty());
         // 且它已被登记进信任契约(冷静期由 grants 管)。
         assert!(super::super::grants::get("node-second").unwrap().is_some());
+    }
+
+    /// 桌面开着时,同账号的**新**设备不再静默进门:挂起成待确认请求,主人点「允许」后
+    /// 直接全权(无冷静期);已认识的设备照旧直接进。
+    #[test]
+    fn new_device_waits_for_popup_when_desktop_is_attached() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                super::super::approvals::set_ui_attached(false);
+            }
+        }
+        let _g = tmp_env();
+        let _r = Reset;
+        let me = claims_of("acct_me", "wuli", "wuli@qq.com");
+        upsert_member(&me, Admission::ExistingOnly).unwrap();
+        // 第一台设备:装机本人,不弹窗。
+        login_with_assertion(&fresh_assertion_for(&me), "node-first").unwrap();
+
+        super::super::approvals::set_ui_attached(true);
+        let e = login_with_assertion_named(&fresh_assertion_for(&me), "node-phone", "我的手机")
+            .unwrap_err();
+        assert!(e.starts_with(super::super::approvals::PENDING_PREFIX), "err={e}");
+        assert!(super::super::grants::get("node-phone").unwrap().is_none(), "没点允许前不该有契约");
+        assert!(super::super::approvals::list().iter().any(|p| p.node_id == "node-phone"));
+
+        super::super::approvals::decide("node-phone", true, "本机").unwrap();
+        let (_, token) = login_with_assertion(&fresh_assertion_for(&me), "node-phone").unwrap();
+        assert!(!token.is_empty());
+        assert!(!super::super::grants::get("node-phone").unwrap().unwrap().in_cooldown());
+        // 已认识的设备不受影响。
+        assert!(login_with_assertion(&fresh_assertion_for(&me), "node-first").is_ok());
     }
 
     /// 安全线一:`owner_uid` 只写一次。否则「谁最后登录谁是主人」= 远程夺权。

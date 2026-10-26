@@ -7,6 +7,7 @@ import {
   Bold, Italic, Underline, Strikethrough, Type, Highlighter,
   AlignLeft, AlignCenter, AlignRight, List, ListOrdered, Link2, RemoveFormatting,
 } from "@lucide/vue";
+import { defaultCanvas } from "./canvasConfig";
 
 const props = defineProps<{
   /** 画布容器坐标（父层根据选区计算） */
@@ -28,7 +29,7 @@ function exec(cmd: string, val?: string) {
   d.execCommand(cmd, false, val);
   props.api.markDirty();
   props.api.refreshSel();
-  props.api.pushHistory(500);
+  props.api.pushHistory(defaultCanvas.bubbleDebounceMs);
 }
 function execBlock(e: Event) {
   const sel = e.target as HTMLSelectElement;
@@ -54,11 +55,11 @@ function execFontSize(e: Event) {
     if (sp.style.fontSize === "xxx-large") sp.style.fontSize = px + "px";
   });
   props.api.markDirty();
-  props.api.pushHistory(500);
+  props.api.pushHistory(defaultCanvas.bubbleDebounceMs);
 }
 function execLink() {
-  const url = window.prompt("链接地址", "https://");
-  if (url && url !== "https://") exec("createLink", url);
+  const url = window.prompt("链接地址", defaultCanvas.linkPrompt);
+  if (url && url !== defaultCanvas.linkPrompt) exec("createLink", url);
 }
 // 点工具条按钮不能抢走 iframe 里的文字选区焦点（否则命令落到空选区上）。
 // select 下拉除外——它需要 mousedown 默认行为才能弹开。
@@ -86,7 +87,7 @@ function execHilite(e: Event) { exec("hiliteColor", (e.target as HTMLInputElemen
     </select>
     <select class="ed-fmt-sel" title="字号" @change="execFontSize">
       <option value="" disabled selected>字号</option>
-      <option v-for="s in [12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64]" :key="s" :value="s">{{ s }}</option>
+      <option v-for="s in defaultCanvas.fontSizes" :key="s" :value="s">{{ s }}</option>
     </select>
     <span class="ed-fmt-sep" />
     <button class="ed-ic" title="加粗" @click="exec('bold')"><Bold :size="14" /></button>
@@ -99,7 +100,7 @@ function execHilite(e: Event) { exec("hiliteColor", (e.target as HTMLInputElemen
     </label>
     <label class="ed-fmt-color" title="高亮标记">
       <Highlighter :size="13" />
-      <input type="color" value="#fff59d" @input="execHilite" />
+      <input type="color" :value="defaultCanvas.highlightColor" @input="execHilite" />
     </label>
     <span class="ed-fmt-sep" />
     <button class="ed-ic" title="左对齐" @click="exec('justifyLeft')"><AlignLeft :size="14" /></button>

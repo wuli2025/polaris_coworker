@@ -170,10 +170,7 @@ pub async fn serve() -> anyhow::Result<()> {
         open_no_auth,
     };
 
-    let port: u16 = std::env::var("POLARIS_PORT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(8080);
+    let port = crate::runtime::deploy::server_port_from_env().map_err(anyhow::Error::msg)?;
     // 协作面状态(crate::collab::http,双壳共用):与 AppState 共享事件广播与口令;
     // advertise = 票据分享码里带的「主机可达地址」,成员端凭码零填写入伙。
     let collab_state = crate::collab::http::CollabState {

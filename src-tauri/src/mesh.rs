@@ -31,22 +31,17 @@ use std::time::Duration;
 const ANNOUNCE_TICK: Duration = Duration::from_secs(60);
 /// 首次入网后第一轮对账等多久 —— 别让用户填完账号还要干等一分钟。
 const FIRST_TICK: Duration = Duration::from_secs(2);
-/// 设备网专用的本地隧道端口起点。手工添加的远程源用 18620+,这里另起一段不打架。
-const PORT_BASE: u16 = 18800;
 /// 与云端账号中心通信的超时。连不上要快失败:后台循环下一拍再试,不能把线程吊死。
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(12);
+/// 等对端主人在弹窗上点「允许」时的重试间隔。
+const APPROVAL_TICK: Duration = Duration::from_secs(5);
+/// 链路错误码:对端正在弹窗确认(见 collab::approvals)。
+const APPROVAL_PENDING: &str = "approval_pending";
 
-/// 默认账号中心仍是现有云机。它目前只有 HTTP，因而新登录不会静默使用：UI 会展开
-/// 高级设置并要求用户显式确认明文风险；自建部署应通过环境变量或表单提供真实 HTTPS 地址。
-const DEFAULT_AUTHORITY: &str = "http://43.139.209.127:8080";
-
-/// 入网地址:用户填了就用用户的;没填先看环境变量(server 形态),最后落到官方云机。
-fn default_authority() -> String {
-    std::env::var("POLARIS_ACCOUNT_AUTHORITY_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_AUTHORITY.to_string())
+/// 入网地址:用户填了就用用户的;没填先看环境变量,最后落到 `config/deploy.json` 里的官方云机。
+/// 明文 HTTP 仍由 [`validate_authority_url`] 要求显式确认,这里不把默认地址当成已经登录成功。
+fn default_authority() -> Result<String, String> {
+    crate::runtime::deploy::account_authority_from_env()
 }
 
 // meta 键(都落在 collab.db,桌面双击启动也能读到 —— 环境变量在这个场景根本不存在)
@@ -167,17 +162,20 @@ fn source_id(node_id: &str) -> String {
 }
 
 /// 给一台新设备分一个本地端口。已在册的沿用原端口(重试不换口,免得旧隧道占着不放)。
-fn port_for(node_id: &str) -> u16 {
+/// 起点来自部署配置,并与手工远程源的端口段隔开。
+fn port_for(node_id: &str) -> Result<u16, String> {
     let map = links().lock().unwrap();
     if let Some(l) = map.get(node_id) {
-        return l.port;
+        if l.port != 0 {
+            return Ok(l.port);
+        }
     }
     let used: Vec<u16> = map.values().map(|l| l.port).collect();
-    let mut p = PORT_BASE;
+    let mut p = crate::runtime::deploy::mesh_port_base_from_env()?;
     while used.contains(&p) {
-        p += 1;
+        p = p.checked_add(1).ok_or("设备网本地端口已经用到 65535")?;
     }
-    p
+    Ok(p)
 }
 
 // ────────────────────────────── 与云端目录通信 ──────────────────────────────
@@ -300,7 +298,7 @@ fn login_peer(port: u16, assertion: &str) -> Result<String, String> {
         .post(&format!(
             "http://127.0.0.1:{port}/api/collab/login_assertion"
         ))
-        .send_json(json!({ "assertion": assertion, "deviceId": my_node_id() }))
+        .send_json(json!({ "assertion": assertion, "deviceId": my_node_id(), "deviceName": my_name() }))
         .map_err(cloud_err)?;
     let v: Value = resp
         .into_json()
@@ -343,7 +341,13 @@ async fn ensure_peer(c: &Cfg, node_id: &str, name: &str, uid: &str) {
     }
     let ro = grant.effective_fs() == crate::collab::grants::FS_RO;
     let drive_hint = grant.drive_hint.clone();
-    let port = port_for(node_id);
+    let port = match port_for(node_id) {
+        Ok(port) => port,
+        Err(e) => {
+            set_err(node_id, "bad_port_config", e);
+            return;
+        }
+    };
     {
         let mut map = links().lock().unwrap();
         let link = map.entry(node_id.to_string()).or_insert_with(|| Link {
@@ -356,6 +360,9 @@ async fn ensure_peer(c: &Cfg, node_id: &str, name: &str, uid: &str) {
             err: String::new(),
         });
         link.name = name.to_string();
+        if link.port == 0 {
+            link.port = port;
+        }
     }
 
     // 快路径也必须实探。会话仍有效且 mount 已登记时，仅原位刷新 token，盘符完全不动。
@@ -482,7 +489,12 @@ async fn ensure_peer(c: &Cfg, node_id: &str, name: &str, uid: &str) {
     let token = match got {
         Ok(t) => t,
         Err(e) => {
-            set_err(node_id, "peer_login_failed", e);
+            // 对端开着桌面、正在弹窗问它的主人 —— 不是失败,是「等对方点允许」。
+            // 对账循环看到这个码会缩短下一拍,对方一点允许这边几秒内就连上。
+            match e.split_once(crate::collab::approvals::PENDING_PREFIX) {
+                Some((_, msg)) => set_err(node_id, APPROVAL_PENDING, msg.to_string()),
+                None => set_err(node_id, "peer_login_failed", e),
+            }
             return;
         }
     };
@@ -544,11 +556,18 @@ fn mark_verified(node_id: &str, phase: &str) {
 fn set_err(node_id: &str, code: &str, e: String) {
     eprintln!("[mesh] {node_id} 接入未成({code}):{e}");
     let mut map = links().lock().unwrap();
-    if let Some(l) = map.get_mut(node_id) {
-        l.phase = "degraded".into();
-        l.error_code = code.to_string();
-        l.err = e;
-    }
+    let link = map.entry(node_id.to_string()).or_insert_with(|| Link {
+        name: node_id.to_string(),
+        port: 0,
+        token: None,
+        phase: "degraded".into(),
+        error_code: String::new(),
+        last_verified_at: 0,
+        err: String::new(),
+    });
+    link.phase = "degraded".into();
+    link.error_code = code.to_string();
+    link.err = e;
 }
 
 /// 从设备网名册里消失的设备(被吊销/被踢):拆盘 + 断隧道。
@@ -652,6 +671,12 @@ fn enrollment_state() -> (String, bool, bool, String) {
 }
 
 /// 一轮对账。返回 (清单条数, 错误) —— 错误只用于日志/状态,不中断循环。
+/// 手机端入网时报的 os 是 `android` / `ios`(见 mobile/src/core/account.ts)。
+fn is_mobile_os(os: &str) -> bool {
+    let os = os.trim().to_ascii_lowercase();
+    os == "android" || os == "ios" || os == "mobile"
+}
+
 async fn reconcile_once() -> Result<usize, String> {
     let Some(c) = cfg() else {
         return Err("本机还没入网".into());
@@ -673,10 +698,16 @@ async fn reconcile_once() -> Result<usize, String> {
         .unwrap_or_else(|e| Err(format!("报到任务失败:{e}")))?;
 
     let uid = meta(K_UID);
+    let port_config = crate::runtime::deploy::mesh_port_base_from_env();
     let mut seen: Vec<String> = Vec::new();
     for p in &peers {
         let node_id = p.get("node_id").and_then(|x| x.as_str()).unwrap_or("");
         if node_id.is_empty() {
+            continue;
+        }
+        // 手机也入网(登录即在名册里出现),但手机是遥控器不是主机:不往它那儿起隧道、挂盘。
+        let os = p.get("os").and_then(|x| x.as_str()).unwrap_or("");
+        if is_mobile_os(os) {
             continue;
         }
         let name = p
@@ -685,6 +716,10 @@ async fn reconcile_once() -> Result<usize, String> {
             .filter(|s| !s.is_empty())
             .unwrap_or("同账号设备");
         seen.push(node_id.to_string());
+        if let Err(error) = &port_config {
+            set_err(node_id, "bad_port_config", error.clone());
+            continue;
+        }
         ensure_peer(&c, node_id, name, &uid).await;
     }
     // 本机撤销的设备:名册上可能还在(云端没踢),但本机不认 —— 立刻收回它的盘和隧道。
@@ -711,6 +746,7 @@ async fn reconcile_once() -> Result<usize, String> {
     for g in gone {
         drop_peer(&g).await;
     }
+    port_config?;
     Ok(peers.len())
 }
 
@@ -751,7 +787,13 @@ fn spawn_loop() {
                 Ok(n) => eprintln!("[mesh] 对账完成:名册 {n} 台"),
                 Err(e) => eprintln!("[mesh] 对账失败(下一拍重试):{e}"),
             }
-            tokio::time::sleep(ANNOUNCE_TICK).await;
+            // 有设备在等对方电脑上点「允许」:快拍重试,别让人点完还干等一分钟。
+            let waiting = links()
+                .lock()
+                .unwrap()
+                .values()
+                .any(|l| l.error_code == APPROVAL_PENDING);
+            tokio::time::sleep(if waiting { APPROVAL_TICK } else { ANNOUNCE_TICK }).await;
         }
     });
 }
@@ -777,7 +819,7 @@ pub async fn account_send_code(
     url: Option<String>,
     allowInsecureHttp: Option<bool>,
 ) -> Result<Value, String> {
-    let url = validate_authority_url(&authority_of(url), allowInsecureHttp.unwrap_or(false))?;
+    let url = validate_authority_url(&authority_of(url)?, allowInsecureHttp.unwrap_or(false))?;
     let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         agent()
             .post(&format!("{url}/api/account/send_code"))
@@ -814,7 +856,7 @@ pub async fn account_login_code(
     inviteCode: Option<String>,
     allowInsecureHttp: Option<bool>,
 ) -> Result<Value, String> {
-    let url = validate_authority_url(&authority_of(url), allowInsecureHttp.unwrap_or(false))?;
+    let url = validate_authority_url(&authority_of(url)?, allowInsecureHttp.unwrap_or(false))?;
     // NodeId 由本机密钥推导,不需要隧道在跑 —— 老版本那句「请先设为主机」其实是误导:
     // 真正需要主机在跑的是「别人连得进来」,不是「我拿得到身份」。所以这里不再拦人,
     // 拿不到才报错(那是密钥文件写不进去,是真问题)。
@@ -956,11 +998,12 @@ fn finish_enroll(url: &str, node_id: &str, out: &Value) -> Result<Value, String>
     }))
 }
 
-/// 入网地址:调用方填了就用它,没填看环境变量(server 形态),最后落到官方云机。
-fn authority_of(url: Option<String>) -> String {
-    url.map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(default_authority)
+/// 入网地址:调用方填了就用它,没填看环境变量,最后落到官方云机。
+fn authority_of(url: Option<String>) -> Result<String, String> {
+    match url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(explicit) => Ok(explicit),
+        None => default_authority(),
+    }
 }
 
 /// 拿一张**已有的**断言入网(手机壳/脚本等已经自己登过的场景)。
@@ -977,7 +1020,7 @@ pub async fn mesh_join(
     if node_id.is_empty() {
         return Err("本机 P2P 身份生成失败(数据目录写不进去?)—— 换个数据目录再试".into());
     }
-    let url = validate_authority_url(&authority_of(url), allowInsecureHttp.unwrap_or(false))?;
+    let url = validate_authority_url(&authority_of(url)?, allowInsecureHttp.unwrap_or(false))?;
     let invite = inviteCode.unwrap_or_default();
     let out = tokio::task::spawn_blocking({
         let url = url.clone();
@@ -1171,6 +1214,29 @@ pub async fn peer_trust(nodeId: String) -> Result<Value, String> {
     Ok(json!({ "ok": true, "effectiveFs": g.effective_fs() }))
 }
 
+/// 等着主人在弹窗上点「允许 / 拒绝」的新设备(见 collab::approvals)。桌面前端轮询它弹窗。
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn device_approvals_pending() -> Result<Value, String> {
+    Ok(json!({ "pending": crate::collab::approvals::list() }))
+}
+
+/// 主人在弹窗上做了决定。允许 = 全权接入;拒绝 = 记为撤销(台账里可再恢复)。
+#[cfg_attr(feature = "desktop", tauri::command)]
+#[allow(non_snake_case)]
+pub async fn device_approval_decide(nodeId: String, allow: bool) -> Result<Value, String> {
+    let nid = nodeId.clone();
+    tokio::task::spawn_blocking(move || crate::collab::approvals::decide(&nid, allow, "本机"))
+        .await
+        .map_err(|e| format!("确认任务失败:{e}"))??;
+    if allow {
+        // 若对方也是本账号设备网里的一台电脑,顺手对一次账,本机这边也立刻挂上它。
+        let _ = mesh_sync().await;
+    } else {
+        drop_peer(&nodeId).await;
+    }
+    Ok(json!({ "ok": true }))
+}
+
 /// 撤销一台设备在**本机**的准入,并当场收回它的盘与隧道。
 ///
 /// 与云端的 [`mesh_kick`] 是两道独立的闸,丢了电脑应该都点:
@@ -1349,7 +1415,7 @@ pub async fn connect_by_code(code: String) -> Result<Value, String> {
     if node_id == my_node_id() {
         return Err("这是你自己这台机器的码 —— 要连的是**对方**那串".into());
     }
-    let port = port_for(&node_id);
+    let port = port_for(&node_id)?;
     links().lock().unwrap().insert(
         node_id.clone(),
         Link {
@@ -1610,7 +1676,7 @@ mod tests {
     #[test]
     fn ports_are_unique_and_sticky() {
         links().lock().unwrap().clear();
-        let p1 = port_for("node-a");
+        let p1 = port_for("node-a").expect("默认设备网端口配置应可用");
         links().lock().unwrap().insert(
             "node-a".into(),
             Link {
@@ -1623,9 +1689,26 @@ mod tests {
                 err: String::new(),
             },
         );
-        let p2 = port_for("node-b");
+        let p2 = port_for("node-b").expect("默认设备网端口配置应可用");
         assert_ne!(p1, p2, "两台设备不能撞同一个本地口");
-        assert_eq!(port_for("node-a"), p1, "已在册的必须沿用原端口");
+        assert_eq!(port_for("node-a").unwrap(), p1, "已在册的必须沿用原端口");
+        links().lock().unwrap().clear();
+    }
+
+    /// 配置错误发生在端口分配之前时，也要留下可展示的记录，并且不能把 0 当成已占用端口。
+    #[test]
+    fn bad_port_config_is_visible_and_not_a_real_port() {
+        links().lock().unwrap().clear();
+        set_err("node-z", "bad_port_config", "间距不够".into());
+        {
+            let map = links().lock().unwrap();
+            let link = map.get("node-z").expect("应留下错误记录");
+            assert_eq!(link.error_code, "bad_port_config");
+            assert_eq!(link.err, "间距不够");
+            assert_eq!(link.port, 0);
+        }
+        let allocated = port_for("node-z").expect("默认端口配置应可用");
+        assert_ne!(allocated, 0);
         links().lock().unwrap().clear();
     }
 }

@@ -538,6 +538,22 @@ pub struct FileGridPage {
     pub page_size: usize,
 }
 
+/// LIKE 字面量:转义 `%` `_` `\` ,单引号按 SQL 字符串规则加倍。
+fn like_literal(q: &str) -> String {
+    let mut out = String::with_capacity(q.len());
+    for c in q.chars() {
+        match c {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\'' => out.push_str("''"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn grid(
     root: Option<String>,
@@ -616,9 +632,10 @@ pub fn grid(
     let q = query.unwrap_or_default();
     let q = q.trim();
     if !q.is_empty() {
-        let safe = q.replace('\'', "''").to_lowercase();
+        // `%` `_` `\` 是 LIKE 通配,不转义的话搜「100%」会把所有叫 100 开头的文件都搜出来。
+        let safe = like_literal(&q.to_lowercase());
         where_sql.push_str(&format!(
-            " AND (LOWER(f.name) LIKE '%{safe}%' OR LOWER(f.relpath) LIKE '%{safe}%')"
+            " AND (LOWER(f.name) LIKE '%{safe}%' ESCAPE '\\' OR LOWER(f.relpath) LIKE '%{safe}%' ESCAPE '\\')"
         ));
     }
     let order = match sort.as_deref() {

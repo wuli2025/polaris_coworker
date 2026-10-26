@@ -30,6 +30,7 @@ import {
   tryResume,
   syncFromActiveHost,
   displayName,
+  approvalWaiting,
 } from "../lib/auth";
 import { parseShareCode, parseConnectCode, setBase } from "../lib/net";
 import { initChat, reloadForHost } from "../lib/chat";
@@ -291,6 +292,15 @@ function stateLabel(h: HostEntry): string {
       <span style="width: 34px"></span>
     </header>
 
+    <!-- 新手机第一次连这台电脑:电脑上弹了确认框,这里等主人点「允许」(自动重试) -->
+    <div v-if="approvalWaiting" class="approval-wait card glass">
+      <div class="logo pulse">💻</div>
+      <div>
+        <div class="aw-title">请在电脑上点「允许」</div>
+        <div class="faint">{{ approvalWaiting }}</div>
+      </div>
+    </div>
+
     <!-- 自动连接(回头客零打扰) -->
     <div v-if="view === 'boot'" class="body boot">
       <div class="logo pulse">✦</div>
@@ -430,6 +440,20 @@ function stateLabel(h: HostEntry): string {
 </template>
 
 <style scoped>
+.approval-wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 16px 0;
+  padding: 14px 16px;
+}
+.approval-wait .logo {
+  font-size: 26px;
+}
+.aw-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
 .hosts {
   flex: 1;
   display: flex;

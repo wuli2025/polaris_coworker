@@ -590,9 +590,10 @@ async fn account_reset(Json(v): Json<Value>) -> Response {
 /// 只要手机自己连得上云机把断言取回来,照样登得进桌面。
 async fn collab_login_assertion(Json(v): Json<Value>) -> Response {
     let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let (u, token) = crate::collab::authority::login_with_assertion(
+        let (u, token) = crate::collab::authority::login_with_assertion_named(
             &s_of(&v, "assertion"),
             &s_of(&v, "deviceId"),
+            &s_of(&v, "deviceName"),
         )?;
         Ok(json!({"user": u, "token": token}))
     })

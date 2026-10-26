@@ -24,6 +24,8 @@ const emit = defineEmits<{
 
 const detailGist = ref("");
 const detailThumb = ref<string | null>(null);
+// 速览失败或空文本时不能一直停在「生成中」。
+const gistState = ref<"loading" | "ready" | "empty" | "error">("loading");
 
 // 选中卡片变化 → 拉速览(按需 + 缓存)与高清缩略图。
 watch(
@@ -31,13 +33,21 @@ watch(
   (card) => {
     if (!card) return;
     detailGist.value = "";
+    gistState.value = "loading";
     detailThumb.value = props.seedThumb || null;
-    fc.gist(card.abspath).then((g) => {
-      if (props.card?.abspath === card.abspath) detailGist.value = g;
-    });
+    const abspath = card.abspath;
+    fc.gist(abspath)
+      .then((g) => {
+        if (props.card?.abspath !== abspath) return;
+        detailGist.value = g;
+        gistState.value = g.trim() ? "ready" : "empty";
+      })
+      .catch(() => {
+        if (props.card?.abspath === abspath) gistState.value = "error";
+      });
     if (card.thumbable && !detailThumb.value) {
-      fc.thumb(card.abspath, 640).then((u) => {
-        if (props.card?.abspath === card.abspath) detailThumb.value = u;
+      fc.thumb(abspath, 640).then((u) => {
+        if (props.card?.abspath === abspath) detailThumb.value = u;
       });
     }
   },
@@ -84,7 +94,9 @@ async function revealCard(card: FileCard) {
       </div>
       <div class="detail-gist">
         <div class="gist-head"><Sparkles :size="13" :stroke-width="1.7" /> 内容速览</div>
-        <div v-if="detailGist" class="gist-body">{{ detailGist }}</div>
+        <div v-if="gistState === 'ready'" class="gist-body">{{ detailGist }}</div>
+        <div v-else-if="gistState === 'empty'" class="gist-body">这份文件没有可预览的文本。</div>
+        <div v-else-if="gistState === 'error'" class="gist-body">内容速览没读出来,文件本身还可以打开。</div>
         <div v-else class="gist-body loading"><OrbitSpinner :size="13" /> 生成中…</div>
       </div>
       <div class="detail-actions">

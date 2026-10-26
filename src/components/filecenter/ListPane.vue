@@ -13,6 +13,9 @@ defineProps<{
   cards: FileCard[];
   clusterById: Record<number, FcCluster>;
   loading: boolean;
+  exhausted: boolean;
+  total: number;
+  error: string;
 }>();
 
 const emit = defineEmits<{
@@ -59,7 +62,12 @@ const emit = defineEmits<{
         <span class="lv-c-time">{{ fmtTime(card.mtime) }}</span>
       </div>
     </RecycleScroller>
-    <div v-if="loading" class="grid-status"><span class="grid-loading"><OrbitSpinner :size="18" /> 加载中…</span></div>
+    <div class="grid-status">
+      <span v-if="loading" class="grid-loading"><OrbitSpinner :size="18" /> 加载中…</span>
+      <span v-else-if="error" class="grid-empty">{{ error }}</span>
+      <span v-else-if="!cards.length" class="grid-empty">该筛选下没有文件</span>
+      <span v-else-if="exhausted" class="grid-done">已显示全部 {{ total.toLocaleString() }} 个</span>
+    </div>
   </div>
 </template>
 
@@ -136,11 +144,12 @@ const emit = defineEmits<{
   min-height: 26px;
   padding: 6px 12px 12px;
 }
-.grid-loading {
+.grid-loading, .grid-empty, .grid-done {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--muted);
   font-size: 12.5px;
 }
+.grid-done { color: var(--dim); }
 </style>

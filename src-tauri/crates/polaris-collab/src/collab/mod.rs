@@ -2,6 +2,8 @@
 //!
 //! 铁律:主 Agent 裁决内容,永不裁决权限——权限判断全部走 db.rs 的确定性授权表。
 pub mod account_store;
+/// 新设备接入的弹窗确认(待确认请求 + 允许/拒绝)。不挂 feature:准入闸在 authority 里。
+pub mod approvals;
 // 应用数据面 apihub 与桌面内嵌主机 hosting 是**壳件**(分发/拼装层, 认识全部引擎),
 // 抽 crate 时归位壳仓 src/apihub.rs 与 src/hosting.rs —— 本 crate 只装协作 domain。
 pub mod auth;

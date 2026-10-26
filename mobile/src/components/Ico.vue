@@ -8,11 +8,28 @@
  */
 const props = withDefaults(
   defineProps<{ name: string; size?: number | string; strokeWidth?: number }>(),
-  { size: 20, strokeWidth: 1.6 }
+  { size: 20, strokeWidth: 1.8 }
 );
 
 /** 每个图标 = 若干 <path d>(全部 24×24、无填充、圆头圆角) */
 const PATHS: Record<string, string[]> = {
+  star: ["M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4Z"],
+  monitor: ["M3 4h18v12H3z", "M12 16v4", "M8 20h8"],
+  phone: ["M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z", "M10 18h4"],
+  chat: ["M4 4h16v12H9l-5 4Z", "M8 8h8", "M8 12h5"],
+  user: ["M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z", "M4 21v-2a8 8 0 0 1 16 0v2"],
+  back: ["M14 5l-7 7 7 7"],
+  next: ["M9 5l7 7-7 7"],
+  refresh: ["M20 7v5h-5", "M4 17v-5h5", "M6 6a8 8 0 0 1 13 2l1 4", "M18 18a8 8 0 0 1-13-2l-1-4"],
+  check: ["M5 12l4 4L19 6"],
+  shield: ["M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z", "M8 12l3 3 5-6"],
+  search: ["M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Z", "M16 16l5 5"],
+  info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z", "M12 11v6", "M12 7v.1"],
+  image: ["M3 3h18v18H3Z", "M3 17l6-6 4 4 3-3 5 6", "M16 7h.01"],
+  play: ["M8 4l12 8-12 8Z"],
+  copy: ["M8 8h13v13H8Z", "M16 8V3H3v13h5"],
+  minus: ["M5 12h14"],
+  logout: ["M10 4H4v16h6", "M10 12h11", "M17 8l4 4-4 4"],
   menu: ["M4 7h16", "M4 12h16", "M4 17h11"],
   plus: ["M12 5v14", "M5 12h14"],
   compose: ["M4 20h16", "M6.5 15.5 16 6a2.1 2.1 0 0 1 3 3l-9.5 9.5-4 1 1-4Z"],

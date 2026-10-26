@@ -63,15 +63,14 @@ const TUNNEL_LABEL: Record<string, string> = {
   reconnecting: "隧道重连中",
   stopped: "隧道未启",
 };
-function pollTunnel() {
+async function pollTunnel() {
   if (!isTauri) return;
-  void invoke<TunnelStatus>("collab_tunnel_status")
-    .then((s) => {
-      tunnel.value = s ?? null;
-    })
-    .catch(() => {
-      tunnel.value = null;
-    });
+  try {
+    const status = await invoke<TunnelStatus>("collab_tunnel_status");
+    tunnel.value = status ?? null;
+  } catch {
+    tunnel.value = null;
+  }
 }
 // usePolling: 卸载自动清(裸 setInterval 每进一次协作页就漏一个永久计时器)、
 // 窗口隐藏自动停、回前台立刻补拉一次。

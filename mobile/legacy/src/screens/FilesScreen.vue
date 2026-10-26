@@ -25,6 +25,8 @@ const query = ref("");
 const loading = ref(false);
 const page = ref(0);
 const fileInput = ref<HTMLInputElement | null>(null);
+// 只采纳最后一次列表请求。搜索和「加载更多」叠在一起时,慢的那页不能插进新结果,也不能把页码跳丢。
+let listReq = 0;
 
 const ICON: Record<string, string> = {
   image: "🖼️",
@@ -37,10 +39,10 @@ const ICON: Record<string, string> = {
 };
 
 async function load(reset = true) {
-  if (loading.value) return;
+  const ticket = ++listReq;
+  const pageNow = reset ? 0 : page.value;
   loading.value = true;
   try {
-    if (reset) page.value = 0;
     const r = await invoke<GridPage>("file_grid", {
       root: null,
       clusterId: null,
@@ -48,19 +50,23 @@ async function load(reset = true) {
       lang: null,
       sort: "recent",
       query: query.value.trim() || null,
-      page: page.value,
+      page: pageNow,
       pageSize: 40,
     });
-    items.value = reset ? r.items : [...items.value, ...r.items];
+    if (ticket !== listReq) return;
+    page.value = pageNow;
+    items.value = pageNow === 0 ? r.items : [...items.value, ...r.items];
     total.value = r.total;
   } catch (e) {
+    if (ticket !== listReq) return;
     toastErr(e);
   } finally {
-    loading.value = false;
+    if (ticket === listReq) loading.value = false;
   }
 }
 function more() {
-  page.value++;
+  if (loading.value || items.value.length >= total.value) return;
+  page.value += 1;
   load(false);
 }
 

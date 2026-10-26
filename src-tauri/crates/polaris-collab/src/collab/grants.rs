@@ -212,6 +212,31 @@ pub fn auto_grant_self(
     Ok((get(node_id)?.ok_or("刚写入的契约读不回来")?, true))
 }
 
+/// 用户在电脑弹窗上点了「允许」(见 [`super::approvals`]):直接建一行**全权**契约,不设冷静期 ——
+/// 主人当场看过、点过,冷静期要对冲的「静默放进来」已经不存在了。
+/// 已有行(竞态:弹窗期间另一条路先建了)就地升到全权并清掉撤销。
+pub fn grant_approved(node_id: &str, uid: &str, name: &str, actor: &str) -> Result<Grant, String> {
+    let node_id = node_id.trim();
+    if node_id.is_empty() {
+        return Err("缺 NodeId".into());
+    }
+    let conn = open_db()?;
+    conn.execute(
+        "INSERT INTO peer_grants(node_id,uid,name,role,fs_access,exec_access,auto_mount,\
+         drive_hint,cooldown_until,granted_at,granted_by,revoked) \
+         VALUES(?1,?2,?3,'owner',?4,?5,1,'',0,?6,?7,0) \
+         ON CONFLICT(node_id) DO UPDATE SET fs_access=?4, exec_access=?5, cooldown_until=0, \
+         revoked=0, auto_mount=1",
+        params![node_id, uid.trim(), name.trim(), FS_RW, EXEC_ALLOW, now(), BY_APPROVAL],
+    )
+    .map_err(|e| format!("登记设备契约失败: {e}"))?;
+    db::audit(actor, "peer.grant.approved", node_id, "弹窗确认·全权");
+    get(node_id)?.ok_or_else(|| "刚写入的契约读不回来".into())
+}
+
+/// `granted_by` 上标记「这一行是主人在弹窗上点允许进来的」。
+pub const BY_APPROVAL: &str = "approval";
+
 /// 用户在设备台账上改档位。只改传进来的字段(None = 不动)。
 #[allow(clippy::too_many_arguments)]
 pub fn update(

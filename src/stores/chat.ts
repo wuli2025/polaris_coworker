@@ -86,7 +86,12 @@ export function parseArtifacts(content: string): {
   if (!m) return { text: content, artifacts: [] };
   let arr: string[] = [];
   try {
-    arr = JSON.parse(m[1]);
+    const parsed: unknown = JSON.parse(m[1]);
+    // marker 由模型生成，合法 JSON 不代表一定是 string[]。旧实现会让数字、对象等
+    // 流进 isDisplayableArtifact，在 .endsWith() 处抛错并打断整段对话渲染。
+    if (Array.isArray(parsed)) {
+      arr = parsed.filter((path): path is string => typeof path === "string");
+    }
   } catch {
     arr = [];
   }

@@ -1,0 +1,6 @@
+.env
+*.env
+!config.example.env
+secrets*
+probe-result.json
+node_modules/

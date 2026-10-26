@@ -73,10 +73,13 @@ pub fn hosting_port() -> Option<u16> {
     }
     #[cfg(not(feature = "desktop"))]
     {
-        std::env::var("POLARIS_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .or(Some(8080))
+        match crate::runtime::deploy::server_port_from_env() {
+            Ok(port) => Some(port),
+            Err(error) => {
+                eprintln!("[polaris] {error}");
+                None
+            }
+        }
     }
 }
 
@@ -221,6 +224,20 @@ pub fn run() {
             // 同账号设备网:入过网就自动接上自己账号的其它设备(隧道+挂盘全自动)。
             // 用户只在第一次填过账号,此后每次开机都是「打开就已经连好」。
             mesh::spawn_if_enrolled();
+            // 桌面开着 = 有人能看到弹窗:同账号新设备首次接入改为弹窗确认(无头主机仍走冷静期)。
+            collab::approvals::set_ui_attached(true);
+            {
+                // 新设备敲门:把托盘里的窗口叫出来 + 通知前端弹窗(前端轮询在窗口隐藏时是停的)。
+                let ah = h.clone();
+                collab::approvals::on_request(move |p| {
+                    use tauri::Emitter;
+                    show_main_window(&ah);
+                    if let Some(w) = ah.get_webview_window("main") {
+                        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+                    }
+                    let _ = ah.emit("device-approval-request", p);
+                });
+            }
             // ── 系统托盘（Tailscale 式静默驻留）──
             // 关窗只是藏进托盘, 协作主机/隧道/网关/常驻 claude 池全部继续跑;
             // 左键单击托盘图标唤回主窗口, 右键菜单里才有真正的「退出」。
@@ -382,6 +399,9 @@ pub fn run() {
             mesh::peer_grant_set,
             mesh::peer_trust,
             mesh::peer_revoke,
+            // 新设备接入弹窗确认:待确认列表 / 允许·拒绝。
+            mesh::device_approvals_pending,
+            mesh::device_approval_decide,
             // 设备码(一码):看自己的码 / 换一串 / 粘对方的码连过去。
             // 取代了 PLRK1 连接码 + PLRS1 分享码 + 8 位邀请票据这三串。
             mesh::device_code,

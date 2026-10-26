@@ -1,0 +1,23 @@
+name: polaris-ai
+services:
+  gateway:
+    image: polaris-ai-gateway:${GATEWAY_TAG:-1.0.0}
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: /etc/polaris-ai/secrets.env
+        format: raw
+      - path: /etc/polaris-ai/config.env
+        format: raw
+    ports:
+      - "127.0.0.1:8788:8788"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 256m
+    cpus: 1
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }

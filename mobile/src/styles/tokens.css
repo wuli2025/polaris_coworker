@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light;
+  --p-bg: #f6f7f8; --p-surface: #fff; --p-surface-secondary: #edf1f4;
+  --p-text: #182329; --p-muted: #586770; --p-line: #dce3e8;
+  --p-brand: #315ce5; --p-on-brand: #fff; --p-brand-soft: #eaf0ff;
+  --p-success: #16744f; --p-warning: #905f11; --p-error: #bc3c47;
+  --p-user-bg: #315ce5; --p-user-text: #fff; --p-scrim: rgb(13 24 35 / 40%);
+  --p-radius-xs: 6px; --p-radius-sm: 10px; --p-radius-card: 16px;
+  --p-radius-bubble: 20px; --p-radius-sheet: 24px; --p-radius-pill: 999px;
+  --p-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --p-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --p-type-title: 600 24px/32px var(--p-font); --p-type-header: 600 18px/26px var(--p-font);
+  --p-type-body: 400 16px/27px var(--p-font); --p-type-secondary: 400 14px/22px var(--p-font);
+  --p-type-caption: 400 12px/18px var(--p-font); --p-type-code: 400 13px/21px var(--p-font-mono);
+  --p-space-1: 4px; --p-space-2: 8px; --p-space-3: 12px; --p-space-4: 16px;
+  --p-space-5: 20px; --p-space-6: 24px; --p-space-8: 32px;
+  --p-touch-min: 44px; --p-header-h: 56px; --p-tab-h: 56px;
+  --p-shadow-card: 0 2px 8px rgb(18 35 52 / 4%); --p-shadow-overlay: 0 12px 36px rgb(18 35 52 / 14%);
+  --p-duration-press: 150ms; --p-duration-state: 160ms; --p-duration-expand: 180ms;
+  --p-duration-sheet: 240ms; --p-ease-out: cubic-bezier(.2,.8,.2,1);
+  --p-safe-top: var(--safe-top, env(safe-area-inset-top, 0px));
+  --p-safe-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px));
+  --p-keyboard: var(--kb, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --p-bg: #11171e; --p-surface: #1a232e; --p-surface-secondary: #253340;
+    --p-text: #edf2f7; --p-muted: #a3b1c0; --p-line: #344454;
+    --p-brand: #a5baff; --p-on-brand: #111a2f; --p-brand-soft: #243552;
+    --p-success: #7ce0b2; --p-warning: #f3c57c; --p-error: #ff9b9f;
+    --p-user-bg: #3154c6; --p-scrim: rgb(0 0 0 / 56%);
+    --p-shadow-card: none; --p-shadow-overlay: 0 12px 36px rgb(0 0 0 / 32%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --p-duration-press: 0ms; --p-duration-state: 0ms; --p-duration-expand: 0ms; --p-duration-sheet: 0ms; }
+  *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
+}

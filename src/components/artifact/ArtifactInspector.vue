@@ -16,6 +16,7 @@ import {
 import {
   SHADOWS, FONTS, normHex, getTranslate, getRotate, applyTransform, setTranslate,
 } from "./shared";
+import { clampBoxPx, clampFontPx, defaultCanvas } from "./canvasConfig";
 
 const props = defineProps<{
   selEl: HTMLElement | null;
@@ -47,10 +48,10 @@ function fmtBold() { const el = props.selEl; if (!el) return; el.style.fontWeigh
 function fmtItalic() { const el = props.selEl; if (!el) return; el.style.fontStyle = props.selStyle.italic ? "normal" : "italic"; props.api.afterFmt(); }
 function fmtUnderline() { const el = props.selEl; if (!el) return; el.style.textDecoration = props.selStyle.underline ? "none" : "underline"; props.api.afterFmt(); }
 function fmtAlign(a: string) { const el = props.selEl; if (!el) return; el.style.textAlign = a; props.api.afterFmt(); }
-function fmtFont(delta: number) { const el = props.selEl; if (!el) return; el.style.fontSize = Math.max(8, props.selStyle.size + delta) + "px"; props.api.afterFmt(); }
+function fmtFont(delta: number) { const el = props.selEl; if (!el) return; el.style.fontSize = clampFontPx(props.selStyle.size + delta) + "px"; props.api.afterFmt(); }
 function fmtColor(e: Event) { const el = props.selEl; if (!el) return; const c = (e.target as HTMLInputElement).value; el.style.color = c; (el.style as any).webkitTextFillColor = c; props.api.afterFmt(); }
-function fmtFront() { const el = props.selEl; if (!el) return; if (getComputedStyle(el).position === "static") el.style.position = "relative"; el.style.zIndex = "60"; props.api.afterFmt(); }
-function fmtBack() { const el = props.selEl; if (!el) return; if (getComputedStyle(el).position === "static") el.style.position = "relative"; el.style.zIndex = "1"; props.api.afterFmt(); }
+function fmtFront() { const el = props.selEl; if (!el) return; if (getComputedStyle(el).position === "static") el.style.position = "relative"; el.style.zIndex = String(defaultCanvas.frontZ); props.api.afterFmt(); }
+function fmtBack() { const el = props.selEl; if (!el) return; if (getComputedStyle(el).position === "static") el.style.position = "relative"; el.style.zIndex = String(defaultCanvas.backZ); props.api.afterFmt(); }
 // 填充 / 描边 / 圆角
 function fmtFill(e: Event) { const el = props.selEl; if (!el) return; el.style.backgroundColor = (e.target as HTMLInputElement).value; props.api.afterFmt(); }
 function fmtFillClear() { const el = props.selEl; if (!el) return; el.style.backgroundColor = "transparent"; props.api.afterFmt(); }
@@ -111,7 +112,7 @@ function setGeom(field: "x" | "y" | "w" | "h" | "rot", v: number) {
   if (field === "x") applyTransform(el, t.tx + (v - (r.left - sr.left)), t.ty, rot);
   else if (field === "y") applyTransform(el, t.tx, t.ty + (v - (r.top - sr.top)), rot);
   else if (field === "rot") applyTransform(el, t.tx, t.ty, v);
-  else { el.style.boxSizing = "border-box"; el.style[field === "w" ? "width" : "height"] = Math.max(8, v) + "px"; }
+  else { el.style.boxSizing = "border-box"; el.style[field === "w" ? "width" : "height"] = clampBoxPx(v) + "px"; }
   props.api.afterFmt();
 }
 // 右侧面板：段落

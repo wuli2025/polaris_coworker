@@ -771,6 +771,34 @@ fn 文件中心路径闸_库外文件一律拒绝() {
 }
 
 #[test]
+fn file_grid_文件名里的百分号和下划线按字面匹配() {
+    let (tmp, _g) = fresh_db("like");
+    {
+        let conn = open_db().expect("open temp db");
+        conn.execute("INSERT INTO roots(path) VALUES('/vault')", [])
+            .unwrap();
+        let mut ins = conn
+            .prepare("INSERT INTO files(root_id, relpath, name, ext, kind) VALUES(1, ?1, ?2, 'txt', 'text')")
+            .unwrap();
+        for name in ["100%_done.txt", "100Xdone.txt", "readme.txt", "it's.txt"] {
+            ins.execute(rusqlite::params![name, name]).unwrap();
+        }
+    }
+    let names = |q: &str| {
+        let page = grid(None, None, None, None, None, Some(q.into()), 0, 20).expect("grid");
+        let mut got: Vec<String> = page.items.into_iter().map(|c| c.name).collect();
+        got.sort();
+        got
+    };
+    assert_eq!(names("%"), vec!["100%_done.txt".to_string()]);
+    assert_eq!(names("_"), vec!["100%_done.txt".to_string()]);
+    assert_eq!(names("100%_done"), vec!["100%_done.txt".to_string()]);
+    assert_eq!(names("readme"), vec!["readme.txt".to_string()]);
+    assert_eq!(names("it's"), vec!["it's.txt".to_string()]);
+    let _ = std::fs::remove_file(&tmp);
+}
+
+#[test]
 fn file_grid_kind_参数不再拼得出_sql() {
     // kind 来自调用方且曾被原样拼进 SQL(同函数的 query/lang 都转义了,唯独它漏了)。
     // 实测 `nope') OR 1=1--` 能绕过全部过滤条件。现在非 [a-z0-9_] 字符一律被剔除,

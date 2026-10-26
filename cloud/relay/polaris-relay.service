@@ -1,0 +1,29 @@
+[Unit]
+Description=Polaris iroh relay 1.0.2 (Singapore)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=polaris-relay
+Group=polaris-relay
+ExecStart=/opt/polaris-relay/iroh-relay-v1.0.2 --config-path /etc/polaris-relay/config.toml
+Environment=RUST_LOG=info
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+MemoryMax=384M
+TasksMax=128
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

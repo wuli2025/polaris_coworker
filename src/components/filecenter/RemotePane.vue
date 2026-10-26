@@ -22,19 +22,36 @@ const rcwd = ref(""); // 当前相对路径
 const rentries = ref<FsEntry[]>([]);
 const rloading = ref(false);
 const rerr = ref("");
+// 下载失败单独放,不能占用目录错误位 —— 否则一失败整份文件列表就被错误页替换掉。
+const dlErr = ref("");
 const rcrumbs = computed(() => rcwd.value.split("/").filter(Boolean));
 
+function sortEntries(list: FsEntry[]): FsEntry[] {
+  return [...list].sort((a, b) => {
+    if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+    return a.name.localeCompare(b.name, "zh");
+  });
+}
+
+// 连点两个文件夹时,慢的那次不能把快的那次盖掉。
+let listGen = 0;
 async function openRemote(rel = "") {
+  const gen = ++listGen;
+  const prev = rcwd.value;
   rcwd.value = rel;
   rerr.value = "";
+  if (rel !== prev) dlErr.value = "";
   rloading.value = true;
   try {
-    rentries.value = await fsList(props.source, rel);
+    const entries = sortEntries(await fsList(props.source, rel));
+    if (gen !== listGen) return;
+    rentries.value = entries;
   } catch (e) {
+    if (gen !== listGen) return;
     rerr.value = errMsg(e);
     rentries.value = [];
   } finally {
-    rloading.value = false;
+    if (gen === listGen) rloading.value = false;
   }
 }
 function enterRemote(e: FsEntry) {
@@ -52,47 +69,55 @@ function remoteCrumbTo(i: number) {
 const dl = ref<Record<string, { dest: string; pct: number }>>({});
 let unProgress: (() => void) | null = null;
 
+function entryRel(e: FsEntry): string {
+  return joinPath(rcwd.value, e.name);
+}
 onMounted(async () => {
   if (!isTauri) return;
   unProgress = await listen<FetchProgress>("fsfetch:progress", (p) => {
-    for (const [name, st] of Object.entries(dl.value)) {
-      if (st.dest !== p.dest) continue;
-      if (p.done) {
-        const next = { ...dl.value };
-        delete next[name];
-        dl.value = next;
-      } else {
-        dl.value = {
-          ...dl.value,
-          [name]: { dest: st.dest, pct: p.total ? Math.floor((p.got / p.total) * 100) : -1 },
-        };
-      }
+    const hit = Object.entries(dl.value).find(([, st]) => st.dest === p.dest);
+    if (!hit) return;
+    const [rel, st] = hit;
+    if (p.done) {
+      const next = { ...dl.value };
+      delete next[rel];
+      dl.value = next;
+      return;
     }
+    dl.value = {
+      ...dl.value,
+      [rel]: { dest: st.dest, pct: p.total ? Math.floor((p.got / p.total) * 100) : -1 },
+    };
   });
 });
 onUnmounted(() => unProgress?.());
 
 async function downloadRemote(e: FsEntry) {
   if (e.is_dir) return;
-  const rel = joinPath(rcwd.value, e.name);
+  const rel = entryRel(e);
   if (isTauri) {
-    if (dl.value[e.name]) {
+    const cur = dl.value[rel];
+    if (cur) {
       // 再点一下 = 取消(保留断点,下次接着拉)。
-      fsfetch.cancel(dl.value[e.name].dest).catch(() => {});
+      fsfetch.cancel(cur.dest).catch(() => {});
       return;
     }
     const { save } = await import("@tauri-apps/plugin-dialog");
     const dest = await save({ defaultPath: e.name, title: `保存「${e.name}」到…` });
     if (!dest) return;
-    dl.value = { ...dl.value, [e.name]: { dest, pct: 0 } };
+    dl.value = { ...dl.value, [rel]: { dest, pct: 0 } };
     try {
       await fsfetch.start({ port: props.source.port, token: props.source.token, rel, dest, size: e.size });
     } catch (err) {
-      rerr.value = errMsg(err);
+      const msg = errMsg(err);
+      if (!msg.includes("取消")) dlErr.value = msg;
     } finally {
-      const next = { ...dl.value };
-      delete next[e.name];
-      dl.value = next;
+      // 只收自己这一单。同名文件在别的目录另起了下载时,不能把它的进度条一起清掉。
+      if (dl.value[rel]?.dest === dest) {
+        const next = { ...dl.value };
+        delete next[rel];
+        dl.value = next;
+      }
     }
     return;
   }
@@ -105,7 +130,7 @@ async function downloadRemote(e: FsEntry) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   } catch (err) {
-    rerr.value = errMsg(err);
+    dlErr.value = errMsg(err);
   }
 }
 function fmtRemoteSize(n: number): string {
@@ -138,6 +163,12 @@ watch(
       <button class="rm-btn" title="刷新" @click="openRemote(rcwd)"><RefreshCw :size="14" /></button>
     </div>
 
+    <div v-if="dlErr" class="rm-dlerr">
+      <WifiOff :size="14" />
+      <span>{{ dlErr }}</span>
+      <button class="rm-dlerr-x" @click="dlErr = ''"><X :size="12" /></button>
+    </div>
+
     <div v-if="rloading" class="rm-state"><OrbitSpinner :size="18" /> 读取远程目录…</div>
     <div v-else-if="rerr" class="rm-state rm-err"><WifiOff :size="16" /> {{ rerr }}</div>
     <div v-else-if="!rentries.length" class="rm-state">这个目录是空的。</div>
@@ -152,8 +183,8 @@ watch(
         <span class="rm-ic"><Folder v-if="e.is_dir" :size="16" :stroke-width="1.8" /><Server v-else :size="15" :stroke-width="1.7" /></span>
         <span class="rm-name" @click="enterRemote(e)">{{ e.name }}</span>
         <span class="rm-sz">{{ e.is_dir ? "" : fmtRemoteSize(e.size) }}</span>
-        <button v-if="!e.is_dir && dl[e.name]" class="rm-dl busy" title="点一下取消(断点保留,可续传)" @click.stop="downloadRemote(e)">
-          <X :size="13" /> {{ dl[e.name].pct >= 0 ? dl[e.name].pct + "%" : "下载中…" }}
+        <button v-if="!e.is_dir && dl[entryRel(e)]" class="rm-dl busy" title="点一下取消(断点保留,可续传)" @click.stop="downloadRemote(e)">
+          <X :size="13" /> {{ dl[entryRel(e)].pct >= 0 ? dl[entryRel(e)].pct + "%" : "下载中…" }}
         </button>
         <button v-else-if="!e.is_dir" class="rm-dl" @click.stop="downloadRemote(e)"><ArrowDownWideNarrow :size="13" /> 下载</button>
         <button v-else class="rm-dl ghost" @click.stop="enterRemote(e)"><ChevronRight :size="13" /> 进入</button>
@@ -185,6 +216,19 @@ watch(
 .rm-btn:disabled { opacity: .45; cursor: not-allowed; }
 .rm-state { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 40px; color: var(--muted); font-size: 13px; }
 .rm-state.rm-err { color: var(--vermilion); }
+.rm-dlerr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--vermilion) 10%, transparent);
+  color: var(--vermilion);
+  font-size: 12.5px;
+}
+.rm-dlerr span { flex: 1; min-width: 0; }
+.rm-dlerr-x { border: none; background: none; color: inherit; cursor: pointer; display: inline-flex; }
 .rm-list { flex: 1; overflow-y: auto; padding: 6px 8px; }
 .rm-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; cursor: default; }
 .rm-row:hover { background: var(--selection-bg); }

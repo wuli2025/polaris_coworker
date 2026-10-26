@@ -86,7 +86,10 @@ async function ensureBackend(): Promise<void> {
     probePromise = (async () => {
       try {
         const r = await fetch("/api/health", { cache: "no-store" });
-        backendMode = r.ok ? "http" : "stub";
+        // Vite 开发服务器对未知路径也回 index.html，状态码仍是 200。
+        // 只认正文恰好是「ok」才算连上了 polaris-server，否则文件中心会把每次请求打成 404。
+        const body = r.ok ? (await r.text()).trim() : "";
+        backendMode = body === "ok" ? "http" : "stub";
       } catch {
         backendMode = "stub";
       }
@@ -2625,7 +2628,143 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
       return "";
     case "expert_recommend_from_kb":
       return { team: null, reason: "(browser stub)", topExperts: [], matchedTopics: [], corpusSize: 0 };
+    case "file_overview":
+      return filePreviewOverview();
+    case "file_grid":
+      return filePreviewGrid(_args);
+    case "file_gist":
+      return filePreviewGist(String(_args?.abspath ?? ""));
+    case "file_thumb":
+      return null;
+    case "file_warm_thumbs":
+    case "fable_backfill_lang":
+    case "file_titles_clear":
+      return 0;
+    case "fable_search":
+    case "fable_search_ai":
+      return filePreviewSearch(String(_args?.query ?? ""));
+    case "fable_scan_folders":
+      return {
+        roots: [{ path: "D:\\预览", label: "预览盘", defaultOn: true }],
+        folders: [
+          { path: "D:\\预览\\合同", parent: "D:\\预览", name: "合同", root: "D:\\预览", depth: 1, files: 2, hasChildren: false },
+          { path: "D:\\预览\\照片", parent: "D:\\预览", name: "照片", root: "D:\\预览", depth: 1, files: 1, hasChildren: false },
+        ],
+        truncated: false,
+      };
+    case "fable_scan_folder_children":
+      return [];
+    case "fable_folder_size":
+      return { files: 2, bytes: 4096 };
     default:
       return null;
   }
+}
+
+interface PreviewFile {
+  id: number;
+  path: string;
+  abspath: string;
+  name: string;
+  title: string;
+  ext: string;
+  kind: string;
+  size: number;
+  sizeH: string;
+  mtime: number;
+  clusterId: number;
+  thumbable: boolean;
+  source: string;
+  lang: string;
+}
+
+/** 浏览器预览用的一小份文件库。筛选参数照文件中心真实请求来切，方便把下钻 / 类型 / 搜索走通。 */
+function filePreviewLibrary(): PreviewFile[] {
+  return [
+    { id: 1, path: "合同/合同草案.docx", abspath: "D:/预览/合同/合同草案.docx", name: "合同草案.docx", title: "合同草案", ext: "docx", kind: "doc", size: 12000, sizeH: "11.7 KB", mtime: 1_700_000_100, clusterId: 2, thumbable: false, source: "", lang: "中文" },
+    { id: 2, path: "合同/发票.pdf", abspath: "D:/预览/合同/发票.pdf", name: "发票.pdf", title: "发票", ext: "pdf", kind: "doc", size: 8000, sizeH: "7.8 KB", mtime: 1_700_000_080, clusterId: 2, thumbable: false, source: "", lang: "中文" },
+    { id: 3, path: "工作笔记.md", abspath: "D:/预览/工作笔记.md", name: "工作笔记.md", title: "工作笔记", ext: "md", kind: "text", size: 2048, sizeH: "2.0 KB", mtime: 1_700_000_060, clusterId: 1, thumbable: false, source: "", lang: "中文" },
+    { id: 4, path: "照片/海边.jpg", abspath: "D:/预览/照片/海边.jpg", name: "海边.jpg", title: "海边", ext: "jpg", kind: "image", size: 240000, sizeH: "234.4 KB", mtime: 1_700_000_040, clusterId: 3, thumbable: true, source: "", lang: "图片" },
+    { id: 5, path: "readme.rs", abspath: "D:/预览/readme.rs", name: "readme.rs", title: "readme", ext: "rs", kind: "text", size: 900, sizeH: "900 B", mtime: 1_700_000_020, clusterId: 0, thumbable: false, source: "", lang: "Rust" },
+  ];
+}
+
+function filePreviewOverview() {
+  const files = filePreviewLibrary();
+  const byKind = ["doc", "text", "image"].map((kind) => ({
+    kind,
+    count: files.filter((f) => f.kind === kind).length,
+    bytes: files.filter((f) => f.kind === kind).reduce((n, f) => n + f.size, 0),
+  }));
+  const langs = ["中文", "图片", "Rust"];
+  return {
+    roots: [{ id: 1, path: "D:\\预览", files: files.length }],
+    activeRoot: "D:\\预览",
+    totalFiles: files.length,
+    totalBytes: files.reduce((n, f) => n + f.size, 0),
+    byKind,
+    byLang: langs.map((lang) => ({
+      lang,
+      count: files.filter((f) => f.lang === lang).length,
+      bytes: files.filter((f) => f.lang === lang).reduce((n, f) => n + f.size, 0),
+    })),
+    clusters: [
+      { id: 1, label: "工作", color: "#5b8cff", keywords: "", size: 3, parent: 0 },
+      { id: 2, label: "合同", color: "#e0a24b", keywords: "", size: 2, parent: 1 },
+      { id: 3, label: "照片", color: "#6fcf97", keywords: "", size: 1, parent: 0 },
+    ],
+    textFiles: files.filter((f) => f.kind === "text" || f.kind === "doc").length,
+    embeddedFiles: 0,
+    hasEmbedProvider: false,
+    clustered: true,
+    scanning: false,
+    indexing: false,
+  };
+}
+
+function filePreviewGrid(args?: Record<string, unknown>) {
+  const clusterId = typeof args?.clusterId === "number" ? args.clusterId : null;
+  const kind = typeof args?.kind === "string" ? args.kind : "";
+  const lang = typeof args?.lang === "string" ? args.lang : "";
+  const query = typeof args?.query === "string" ? args.query.trim().toLowerCase() : "";
+  const page = typeof args?.page === "number" ? args.page : 0;
+  const pageSize = typeof args?.pageSize === "number" ? args.pageSize : 60;
+  let items = filePreviewLibrary().filter((f) => {
+    if (clusterId && clusterId > 0 && f.clusterId !== clusterId && !(clusterId === 1 && f.clusterId === 2)) return false;
+    if (kind && f.kind !== kind) return false;
+    if (lang && f.lang !== lang) return false;
+    if (query && !f.name.toLowerCase().includes(query) && !f.path.toLowerCase().includes(query)) return false;
+    return true;
+  });
+  const sort = typeof args?.sort === "string" ? args.sort : "recent";
+  items = [...items].sort((a, b) => {
+    if (sort === "name") return a.name.localeCompare(b.name, "zh");
+    if (sort === "size") return b.size - a.size;
+    if (sort === "kind") return a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, "zh");
+    return b.mtime - a.mtime;
+  });
+  const total = items.length;
+  const slice = items.slice(page * pageSize, page * pageSize + pageSize).map(({ lang: _lang, ...card }) => card);
+  return { items: slice, total, page, pageSize };
+}
+
+function filePreviewGist(abspath: string): string {
+  if (abspath.endsWith("海边.jpg")) return "";
+  if (abspath.endsWith("合同草案.docx")) return "甲方与乙方就预览样本约定交付时间。";
+  return "浏览器预览里的内容速览。";
+}
+
+function filePreviewSearch(query: string) {
+  const q = query.trim().toLowerCase();
+  const hits = filePreviewLibrary()
+    .filter((f) => !q || f.name.toLowerCase().includes(q) || f.title.includes(query.trim()))
+    .map((f) => ({
+      path: f.path,
+      abspath: f.abspath,
+      location: "1",
+      snippet: `${f.title} 的预览片段`,
+      score: 1,
+      lanes: ["grep"],
+    }));
+  return { query, mode: "hybrid", hits, grep_hits: hits.length, vector_hits: 0 };
 }

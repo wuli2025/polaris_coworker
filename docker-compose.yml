@@ -22,7 +22,7 @@ services:
     # 安全默认：只给本机 TLS 反代访问，不把带 owner 能力的明文 HTTP 直接暴露公网。
     # 仅在可信内网且明确接受明文风险时，才在 .env 设置 POLARIS_BIND_IP=0.0.0.0。
     ports:
-      - "${POLARIS_BIND_IP:-127.0.0.1}:8080:8080"
+      - "${POLARIS_BIND_IP:-127.0.0.1}:${POLARIS_PORT:-8080}:${POLARIS_PORT:-8080}"
       # iroh 打洞用的 UDP 口。**必须发布**,而且必须是固定口:iroh 默认随机绑,
       # 容器里随机口等于外面永远打不进来 → 打洞必失败 → 全部流量绕公共中继,
       # 实测往返从 12ms 变 370ms、盘慢 30 倍,而且不报任何错(只是"能用但很慢")。
@@ -39,6 +39,7 @@ services:
       # App 只会调用隔离 Watchtower 的窄 HTTP API，Docker socket 绝不进入 App 容器。
       - POLARIS_IMAGE_REPO=${POLARIS_IMAGE_REPO:-ghcr.io/wuli2025/polaris_coworker}
       - POLARIS_TAG=${POLARIS_IMAGE_TAG:-latest}
+      - POLARIS_PORT=${POLARIS_PORT:-8080}
       - POLARIS_UPDATE_MANIFEST_URLS=${POLARIS_UPDATE_MANIFEST_URLS:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-}
@@ -96,7 +97,7 @@ services:
         limits:
           memory: ${POLARIS_MEM_LIMIT:-1600m}
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/ready"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:${POLARIS_PORT:-8080}/api/ready"]
       interval: 30s
       timeout: 5s
       start_period: 20s

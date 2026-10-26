@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy renewed Caddy certificate to Polaris relay
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/polaris-relay/sync-cert.sh
+UMask=0077

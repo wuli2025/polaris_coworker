@@ -16,6 +16,7 @@ import Onboarding from "./components/Onboarding.vue";
 // 环境页：启动网关已取消（环境改为后台静默托管），这里只作侧栏「环境」视图用
 import EnvDoctor from "./components/EnvDoctor.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
+import DeviceApprovalDialog from "./components/DeviceApprovalDialog.vue";
 import ToastHost from "./components/ToastHost.vue";
 import VoiceOverlay from "./components/VoiceOverlay.vue";
 import BeamStage from "./components/BeamStage.vue";
@@ -449,6 +450,7 @@ function startSbDrag(e: MouseEvent) {
 
     <!-- 自动更新提示条（发现新版本时浮出） -->
     <UpdateBanner />
+    <DeviceApprovalDialog />
 
     <!-- 全局 toast(统一通知出口) + Ctrl+K 命令面板 -->
     <ToastHost />

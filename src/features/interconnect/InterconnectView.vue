@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { manualTunnelPortBase } from "../../config/deploy";
 import { errMsg } from "../../lib/err";
 /**
  * 互联 · 设备联盟 —— 与「协作(项目/任务)」彻底分开的独立板块。
@@ -749,10 +750,10 @@ async function meshRefresh() {
   meshBusy.value = true;
   try {
     await invoke("mesh_sync");
-    await loadMesh();
   } catch (e) {
     toast.error(`对账失败:${errMsg(e)}`);
   } finally {
+    await loadMesh();
     meshBusy.value = false;
   }
 }
@@ -1248,7 +1249,7 @@ const topo = computed(() => {
 // 隧道在 127.0.0.1:port 起透明代理,「文件中心 · 远程源」经该端口浏览对端的盘。
 const remotes = ref<RemoteSource[]>(loadRemoteSources());
 const addForm = reactive({ name: "群晖 NAS", nodeId: "", token: "", open: false });
-let portSeq = 18620; // 本地代理端口起点,逐个 +1 避冲突
+let portSeq = manualTunnelPortBase; // 本地代理端口起点,逐个 +1 避冲突
 const connBusy = ref(false);
 
 /**

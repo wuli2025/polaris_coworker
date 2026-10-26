@@ -1,0 +1,8 @@
+*
+!package.json
+!src/
+!src/**
+!scripts/
+!scripts/probe.mjs
+!test/
+!test/**

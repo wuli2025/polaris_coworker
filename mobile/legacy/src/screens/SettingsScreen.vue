@@ -62,6 +62,7 @@ onMounted(async () => {
 const checking = ref(false);
 const checked = ref(false);
 const latest = ref<MobileLatest | null>(null);
+const updateError = ref("");
 const updateAvail = computed(() => !!latest.value && hasUpdate(latest.value));
 const dlUrls = computed(() => (latest.value ? downloadUrls(latest.value) : []));
 
@@ -69,8 +70,12 @@ async function checkUpdate() {
   if (checking.value) return;
   checking.value = true;
   checked.value = false;
+  updateError.value = "";
   try {
     latest.value = await fetchLatest();
+  } catch (error) {
+    latest.value = null;
+    updateError.value = error instanceof Error ? error.message : "更新配置无效";
   } finally {
     checking.value = false;
     checked.value = true;
@@ -182,6 +187,7 @@ async function copyRoot() {
             将用系统浏览器下载,完成后点开安装(首次需允许「安装未知来源应用」)。
           </p>
         </div>
+        <p v-else-if="checked && updateError" class="faint upres">{{ updateError }}</p>
         <p v-else-if="checked && latest" class="faint upres">已是最新版本 ✓</p>
         <p v-else-if="checked && !latest" class="faint upres">
           暂时获取不到更新信息,请检查外网连接后再试。

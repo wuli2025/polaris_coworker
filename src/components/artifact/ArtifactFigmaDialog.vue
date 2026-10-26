@@ -8,6 +8,7 @@ import { Loader, X } from "@lucide/vue";
 import { figmaApi, openUrl } from "../../tauri";
 import { collectVectorIds, figmaFrameToHtml } from "../../lib/figmaPull";
 import { useArtifactsStore } from "../../stores/artifacts";
+import { defaultCanvas } from "./canvasConfig";
 
 const props = defineProps<{
   api: {
@@ -33,7 +34,7 @@ async function figmaCopyHtml() {
   try {
     await navigator.clipboard.writeText(out);
     figmaCopied.value = true;
-    setTimeout(() => (figmaCopied.value = false), 2000);
+    setTimeout(() => (figmaCopied.value = false), defaultCanvas.figmaCopyFlashMs);
   } catch {
     figmaErr.value = "复制失败：切到「源码」模式手动全选复制也一样";
   }
@@ -80,8 +81,8 @@ async function figmaPullBack() {
         </p>
         <div class="fg-row">
           <button class="fg-btn primary" @click="figmaCopyHtml">{{ figmaCopied ? "已复制 ✓" : "复制页面 HTML" }}</button>
-          <button class="fg-btn" @click="openUrl('https://www.figma.com/community/plugin/1159123024924461424')">获取 html.to.design</button>
-          <button class="fg-btn" @click="openUrl('https://www.figma.com')">打开 Figma</button>
+          <button class="fg-btn" @click="openUrl(defaultCanvas.figmaPluginUrl)">获取 html.to.design</button>
+          <button class="fg-btn" @click="openUrl(defaultCanvas.figmaHomeUrl)">打开 Figma</button>
         </div>
       </div>
 
@@ -99,7 +100,7 @@ async function figmaPullBack() {
             <Loader v-if="figmaBusy" :size="13" class="spin" />
             {{ figmaBusy ? "拉取并转换中…（图片多会久一点）" : "拉回并替换画布" }}
           </button>
-          <button class="fg-btn" title="打开 Figma 设置页 → Security → Personal access tokens → Generate new token" @click="openUrl('https://www.figma.com/settings')">去生成令牌</button>
+          <button class="fg-btn" title="打开 Figma 设置页 → Security → Personal access tokens → Generate new token" @click="openUrl(defaultCanvas.figmaTokenUrl)">去生成令牌</button>
         </div>
         <div v-if="figmaErr" class="fg-err">{{ figmaErr }}</div>
       </div>

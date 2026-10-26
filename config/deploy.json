@@ -1,0 +1,21 @@
+{
+  "accountAuthorityUrl": "http://43.139.209.127:8080",
+  "imageRepo": "ghcr.io/wuli2025/polaris_coworker",
+  "imageTag": "latest",
+  "serverPort": 8080,
+  "hostPortStart": 8484,
+  "hostPortEnd": 8494,
+  "meshPortBase": 18800,
+  "manualTunnelPortBase": 18620,
+  "devServerPort": 1421,
+  "desktopUpdateEndpoints": [
+    "https://llmwiki.cloud/downloads/latest.json",
+    "https://gh-proxy.com/https://github.com/wuli2025/polaris_coworker/releases/latest/download/latest.json",
+    "https://github.com/wuli2025/polaris_coworker/releases/latest/download/latest.json"
+  ],
+  "mobileUpdateEndpoints": [
+    "https://llmwiki.cloud/downloads/mobile-latest.json",
+    "https://gh-proxy.com/https://github.com/wuli2025/polaris_coworker/releases/latest/download/mobile-latest.json",
+    "https://github.com/wuli2025/polaris_coworker/releases/latest/download/mobile-latest.json"
+  ]
+}
