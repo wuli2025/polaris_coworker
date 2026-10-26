@@ -22,7 +22,7 @@
 //! 没配 ①、也借不到 ② 的 key 时给一句能照做的错误话术,不静默失败。
 //!
 //! **音频格式铁律**:两条路都**不收 webm/opus**,而安卓 WebView 的 MediaRecorder
-//! 默认恰恰只出 webm/opus。所以录音端(mobile/src/lib/recorder.ts)必须自己抓 PCM
+//! 默认恰恰只出 webm/opus。所以录音端(mobile/src/core/recorder.ts)必须自己抓 PCM
 //! 拼 16kHz/16bit/单声道 WAV —— 别图省事直接把 MediaRecorder 的 blob 传上来。
 
 use base64::Engine as _;

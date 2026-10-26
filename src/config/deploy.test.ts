@@ -4,7 +4,7 @@ import deploy from "../../config/deploy.json";
 import {
   fetchLatestFrom,
   UpdateConfigError,
-} from "../../mobile/src/lib/update";
+} from "../../mobile/src/core/update";
 import { manualTunnelPortBase, meshPortBase, requirePort } from "./deploy";
 
 describe("deploy config", () => {

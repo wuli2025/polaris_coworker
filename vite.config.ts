@@ -1,15 +1,14 @@
-import { defineConfig } from "vitest/config";
+import { defineConfig, configDefaults } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 
 // Tauri devUrl 固定指向 1421。端口被占用时必须直接报错；若让 Vite 自动漂到 1422，
 // Tauri 仍会打开 1421，可能连上旧服务或空白页，形成很难排查的假启动。
 export default defineConfig({
   plugins: [vue()],
-  // 根项目的 unit suite 只属于 src/。仓库内可能存在忽略的 .worktrees、交付探针和
-  // 独立 node 脚本；让 Vitest 用默认 **/*.{test,spec} 会把它们重复收进来，甚至把
-  // 不是 Vitest suite 的脚本判成失败。
+  // agentd 与 mobile 各有自己的 suite；cloud/ 与 figma 演示脚本走 node:test 或是独立脚本，
+  // .worktrees 是本地并行工作区，都不属于根项目的 Vitest。
   test: {
-    include: ["src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
+    exclude: [...configDefaults.exclude, "agentd/**", "mobile/**", "cloud/**", ".worktrees/**", "scripts/figma-*"],
   },
   clearScreen: false,
   server: {

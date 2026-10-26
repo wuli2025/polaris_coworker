@@ -32,6 +32,12 @@ impl PermissionMode {
 #[serde(rename_all = "camelCase")]
 pub struct ChatSendArgs {
     pub prompt: String,
+    /// Explicit uploaded images; prompt paths remain available to legacy tools.
+    #[serde(default)]
+    pub image_paths: Option<Vec<String>>,
+    /// Pi thinking level; omitted values keep the daemon's default/current level.
+    #[serde(default)]
+    pub thinking_level: Option<String>,
     pub permission_mode: PermissionMode,
     #[serde(default)]
     pub use_sandbox: bool,
@@ -64,6 +70,8 @@ pub struct ChatSendArgs {
     /// 专家团模式下自动检测任务复杂度，必要时注入多专家召集信息。
     #[serde(default)]
     pub agent_mode: Option<String>,
+    #[serde(default)]
+    pub expert_selection: Option<super::backend::expert_selection::ExpertSelection>,
     /// 工作模式: "fast"(默认·快速) | "work"(工作·纯 Claude Code)。
     /// - 快速模式: 强制快速调用知识库(快档召回, 跳重排 ~1.8s→~0.25s)+ 快速回答; 工具精简
     ///   (弃 Task/NotebookEdit)、提示词瘦身(跳「可运行项目」「长任务」约定)、上下文预算调小、
@@ -106,6 +114,10 @@ pub struct ChatPrewarmArgs {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatStreamEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_call_id: Option<String>,
     pub req_id: String,
     pub kind: String, // delta | tool | error | done
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,935 @@
+diff --git a/docs/feature-tree.md b/docs/feature-tree.md
+index e320458..477dd2a 100644
+--- a/docs/feature-tree.md
++++ b/docs/feature-tree.md
+@@ -26,6 +26,7 @@
+ | --- | --- | --- |
+ | 桌面壳 → `H/main.rs:1`、`H/lib.rs`、`H/desktop_commands.rs` | Tauri 初始化、命令注册、托盘、退出回收 | app→各业务 crate；`src-tauri/Cargo.toml:161` desktop 特性，`src-tauri/tauri.conf.json:1`；H/UI |
+ | 服务壳 → `H/server.rs:1,53,84` | HTTP/WS、初始化引擎、运行健康信息 | app→apihub/collab/各引擎；server 特性与 `.env.server.example:1`；H |
++| P6c 新加坡部署 → `deploy/singapore/docker-compose.yml`、`scripts/` | 账号权威、iroh-relay 1.0.1、TLS 与备份恢复；只产出不部署 | 复用 polaris-server/collab-net；配置 `.env.example`，客户端指纹模板、迁移顺序、依赖和验证见 [部署说明](../deploy/singapore/README.md) / [执行记录](../deploy/singapore/VALIDATION.md)；镜像 digest 与上线验证 BLOCKED |
+ | 服务可执行入口 → `src-tauri/crates/polaris-cli/Cargo.toml:23` | 真正的 `polaris-server` bin 在 CLI crate | cli→app（无默认特性、server）；不能按主 Cargo.toml 注释中的 bin 当现存配置（`src-tauri/Cargo.toml:221`）；`cargo check -p polaris-cli`，CI `:85` |
+ | Vue 桌面/Web → `src/App.vue:1`、`src/tauri.ts:445,1130` | 页壳、invoke/listen 适配、状态与组件 | Vue→桥→Tauri 或 HTTP；`package.json:7` dev，`:8` build；UI |
+ | 移动端 → `mobile/src/lib/net.ts:315,345`、`mobile/src/lib/chat.ts:208` | HTTP/WS 远程对话、主机/项目切换；不是本地 Agent runtime | mobile→主机 api；`mobile/package.json:6`；移动 |
+@@ -123,7 +124,7 @@ Pi `useSandbox` 在 P3 路由 bash/write/edit 到宿主容器桥；不可用或
+ | authority → `C/collab/authority.rs:56,163,187,268,341` | Local / Authority / Delegated 三模式；Ed25519 断言签验、公钥 pin、转发登录 | →auth/db/HTTP；POLARIS_ACCOUNT_AUTHORITY、POLARIS_ACCOUNT_AUTHORITY_URL、POLARIS_ACCOUNT_KEY（`:57,63,86`）；断言 TTL=300s（`:31`），不是长期 session |
+ | authority 准入 → `C/collab/authority.rs:557,766,775,849` | upsert_member、login_with_assertion、local 登录、邀请票据加入 | →本机成员资格/grants；权威 uid 与本机 users.id 不等同（`:18`）；P6 保留跨账号邀请权限边界 |
+ | identity → `C/collab/identity.rs:32,123,180,256,565,645` | 自动生成 host.key、连接证明、访问码/邀请、设备注册吊销、节点放行 | →db/密钥；POLARIS_HOST_KEY（`:19`）；密钥已自动生成，不能写成必须手工创建 |
+-| grants → `C/collab/grants.rs:131,167,217,256,274,356,383` | peer_grants 持久信任、权限级别、文件/执行门禁 | →db/本机设备身份；同账号设备已有自动登记，除首台外有 24h 冷静期，实际文件只读、执行 ask（`:28,65,76,181`） |
++| grants → `C/collab/grants.rs`、`grants/{automatic,contract}.rs` | peer_grants 持久信任、权限级别、文件/执行门禁 | →db/本机设备身份；策略 B 同账号设备立即全权，显式权限/撤销仍有效；R9 删除旧冷静期分支，旧字段仅作存储兼容 |
+ | mesh（权威目录）→ `C/collab/mesh.rs:79,106,126,198,221` | enroll、resolve_key、peers、announce、revoke；同 uid 设备目录 | →db/sha256；meshKey 为长期随机凭据，库只存 hash（`:12,87`）；不是 device.key，也不是设备证书 |
+ | tunnel → `C/collab/tunnel.rs:204,256,374,539,575,743` | 主机监听、共享出站 Endpoint、TCP↔iroh 双向流、connect/disconnect/status、relay 配置 | →identity/iroh；collab-net；POLARIS_DEVICE_KEY、POLARIS_RELAYS、POLARIS_TUNNEL_UPSTREAM、POLARIS_TUNNEL_STRICT（`:192,317,92,421`） |
+ | relay 配置 → `C/collab/tunnel.rs:256,317,334,343` | apply_relay_config、自定义 relay 列表、mDNS | 默认 n0 relay（`:12`）；HTTP 配置入口 `C/collab/http.rs:3460,4667`；运行中的 Endpoint 不会就地重建（tunnel `:255`），不是已部署自有 relay 的证据 |
+@@ -132,7 +133,7 @@ Pi `useSandbox` 在 P3 路由 bash/write/edit 到宿主容器桥；不可用或
+ 
+ ## 互联客户端与协作业务分支
+ 
+-同账号准入已会调用 auto_grant_self，已有契约不被重连覆盖（`C/collab/authority.rs:820,824`；`C/collab/grants.rs:177`）。P6 应调整登录入口与默认信任/冷静期策略，不能按“现有系统完全没有自动信任”重做。
++同账号准入调用 auto_grant_self，已有契约不被重连覆盖（`C/collab/authority.rs`、`C/collab/grants/automatic.rs`）。策略 B 已替代旧冷静期；R9 清理失效代码，登录失败节流保持原行为。
+ 
+ | 模块 → 入口 | 职责 / 公开接口 | 配置 / 依赖 / 测试 |
+ | --- | --- | --- |
+@@ -464,10 +465,10 @@ Kernel 全量 189 通过、6 个 TCP 沙箱失败、2 忽略；排除明确列
+ 
+ - 前端入口：`ContextFileEditor.vue` → `src/features/runtime/useContextFileEditor.ts` → 原 `contextFiles` 接口；切换项目先确认脏编辑，取消保留原项目、文本及保存目标，确认后读取新项目。无新依赖。
+ - 专家入口：`K/chat/backend/pi/experts.rs`；持久配置读取、daemon 实际配置读取、应用与保存均校验 prompt 原始 UTF-8 字节数，再去除尾部空白后比较。超限返回 `ExpertPromptTooLong`，不静默截断正文。
+-- 配置：`POLARIS_EXPERT_PROMPT_MAX_BYTES` 默认 `32768`，必须为可表示为 usize 的正整数，否则 `ExpertPromptLimitInvalid`。切换示例：`POLARIS_EXPERT_PROMPT_MAX_BYTES=65536 ./polaris-server`；取消环境变量恢复默认。
++- 配置：`POLARIS_EXPERT_PROMPT_MAX_BYTES` 默认 `32768` UTF-8 字节（不是字符数，含尾部空白），必须为可表示为 usize 的正整数，否则 `ExpertPromptLimitInvalid`。切换示例：`POLARIS_EXPERT_PROMPT_MAX_BYTES=65536 ./polaris-server`；取消环境变量恢复默认；[带注释配置](execution/R9/expert-prompt.env.example)。
+ - 迁移：旧 JSON 结构不变；超限旧 prompt 需缩短或显式提高上限；尾部空白差异不再触发重复 apply。费用聚合逻辑不变，只固化同模型同窗口混合请求为 `has_price=false`、仅有价窗口为 true。
+ - 恢复入口：`PiBackend::new` 在 shared 模式启动 supervisor，不等待 daemon I/O；`pi/supervisor.rs` → `pi/experts_sync.rs` 在初次及后续健康 ping 后恢复专家配置，apply 后再次 ping 核验。应用期间排队请求，失败后释放请求并保留 daemon 健康状态；后续 ping 自动重试。daemon 退出和空闲回收均重置同步状态。
+-- 状态接口：`agent_backend_status` 新增 `expertsSynced: boolean | null`、`expertSyncError: string | null`，对应 `src/types/agentRuntime.ts`；Pi 未同步为 false，确认持久覆盖已恢复或无覆盖为 true，非 Pi 为 null。配置错误与 daemon 的 `healthy` 分开报告；同步失败时显式专家 setter 返回 `ExpertConfigUnsynced`，其他 daemon 请求仍可用。
++- 状态接口：`agent_backend_status` 新增 `expertsSynced: boolean | null`、`expertSyncError: string | null`，对应 `src/types/agentRuntime.ts`；Pi 未同步为 false，确认持久覆盖已恢复或无覆盖为 true，非 Pi 为 null。配置错误与 daemon 的 `healthy` 分开报告；同步失败时显式专家 setter 返回 `ExpertConfigUnsynced`，其他 daemon 请求仍可用。R9 将 `BackendStatus::Default` 限定为单元测试可用，生产统一显式构造；wiki 跨 crate 测试替身显式填充字段，序列化行为不变。
+ - 恢复配置：复用 `agentd.pingIntervalMs`（默认 30000）、既有重启退避及熔断阈值；JSON 正整数校验不变。切换示例及熔断边界见报告。无新依赖，per-account 隔离行为不变。
+ - 测试：`tests/frontend/runtimeContextEditor.test.ts`、`K/chat/backend/pi/experts{,_recovery}_tests.rs`、`K/provider/usage_costs.rs`。Vitest 65 通过，vue-tsc 通过；kernel 218 通过（含 13 个专家测试）、6 个端口绑定失败、2 ignored，补跑 8 个集成用例通过。
+ - 两壳检查：桌面与带 collab-net 的服务壳均退出 0、0 警告；额外不带 collab-net 的服务壳退出 0，但仍有 4 条范围外 mesh 警告。未修改并行 P6a 文件。
+@@ -479,18 +480,18 @@ Kernel 全量 189 通过、6 个 TCP 沙箱失败、2 忽略；排除明确列
+ - 装配：`tunnel/{relay,endpoint}.rs` 与 `gateway/endpoint.rs` 共用 relay；`src/mesh/{login,orchestration}.rs` 注册→清单→relay→连接，Tauri 新增 `account_login_password`。
+ - 配置：随包 `interconnect/{defaults,schema}.json`；环境变量 > 用户 JSON > 默认；占位本地模式、完整 SHA-256 多指纹、relay fallback 默认 true。
+ - 依赖/迁移：无新依赖/DB 迁移；新 pin 必须匹配预置指纹，已有显式 URL 部署须补指纹；旧响应缺 relay 字段继续兼容。原 TTL/密钥哈希/本机准入保留。
++- relay 信任边界：列表未单独签名，通过权威 HTTPS 获取（环回开发地址除外）；iroh QUIC 流量端到端加密。仅篡改 relay 列表无法读取或伪造传输内容，最坏造成拒绝服务；这不涵盖权威签名密钥失陷。
+ - 前端：状态新增 `interconnect`、`relayConfig`、`authorityConfigured`、`configurationError`；`mesh_sync` 可重试，relay 待重连时明确 pending。
+ - 阻塞：策略 B 尚未启用；账号断言不绑定设备，且全网立即吊销与现有离线会话需要明确协议取舍。高风险清单已列代码，审批/通知/窗口配置与相关测试未实现。
+ - 验证：两壳 offline check 零警告；collab 124 项通过（2 项网络测试由既有门控短路）；kernel 216 通过/6 端口绑定失败/2 ignored，另 8 项集成测试通过；vue-tsc 通过。
+ - 配置切换、接口、未完成项、实际命令、文件行数与长文件技术债见 [P6a 执行报告](interconnect/p6a-backend.md) 和 [验证清单](interconnect/p6a-validation.md)。
+ 
+-
+ ## P6a-2：设备绑定、吊销传播与策略 B（执行报告，待复核）
+ 
+ - 入口/依赖：`collab::interconnect::{binding,revocations,sync,risk,gate,notifications}`；HTTP security routes、mesh 控制台与 invoke 装配；复用 SQLite/Ed25519/ureq/tokio，无新依赖。
+-- 行为：断言绑定设备代际 ID 与 NodeId；签名清单失效会话；离线沿用缓存；立即读写、通知与高风险批准。取代上节策略 B 阻塞项，旧无绑定断言仍兼容并记日志。
++- 行为：断言绑定设备代际 ID 与 NodeId；签名清单失效会话；离线沿用缓存；立即读写、通知与高风险批准。取代上节策略 B 阻塞项，旧无绑定断言仍兼容并记日志。R9：缓存验签失败清除正文并拒绝高风险操作，保留版本/签发时间下限及已知吊销；下一安全心跳重拉，无 DB 迁移；行为测试及实际验证见 [R9 执行报告](execution/R9/report.md)。
+ - 配置/迁移：`security` 默认拉取 30s、新鲜度 600s、窗口 24h、批准超时 300s；增量建表、旧设备回填、旧会话重登录后绑定；保留显式权限与 revoked。
+-- 验证/接口/限制：见 [P6a-2 协议及执行报告](interconnect/p6a2-policy-b.md)、[文件与实际验证](interconnect/p6a2-validation.md)；不代表 Claude/Pi 最终验收。
++- 验证/接口/限制：见 [P6a-2 协议及执行报告](interconnect/p6a2-policy-b.md)、[文件与实际验证](interconnect/p6a2-validation.md)；R9 的 #7 已清理，HTTP 入口由 `http.rs` 转发至 `http/router.rs` 和各职责模块；`grants/{gate_tests,tests}.rs`、`http/peer_routes.rs` 验证权限与旧字段兼容。无需新配置/迁移；必测结果和环境阻塞见 [R9 报告](execution/R9/report.md)，不代表 Claude/Pi 最终验收。
+ 
+ ## F1：并行测试时序加固（执行报告，验收 BLOCKED）
+ 
+diff --git a/src-tauri/crates/polaris-collab/src/collab/grants.rs b/src-tauri/crates/polaris-collab/src/collab/grants.rs
+index 5260ffa..3177983 100644
+--- a/src-tauri/crates/polaris-collab/src/collab/grants.rs
++++ b/src-tauri/crates/polaris-collab/src/collab/grants.rs
+@@ -146,24 +146,7 @@ pub fn update(
+     get(node_id)?.ok_or_else(|| "改完读不回来".into())
+ }
+ 
+-/// 用户点「信任这台设备」:冷静期立即清零。
+-pub fn trust_now(node_id: &str, actor: &str) -> Result<Grant, String> {
+-    let node_id = node_id.trim();
+-    let conn = open_db()?;
+-    let n = conn
+-        .execute(
+-            "UPDATE peer_grants SET cooldown_until=0, revoked=0 WHERE node_id=?1",
+-            params![node_id],
+-        )
+-        .map_err(|e| format!("信任设备失败: {e}"))?;
+-    if n == 0 {
+-        return Err("这台设备还没有信任契约".into());
+-    }
+-    db::audit(actor, "peer.grant.trust", node_id, "冷静期已清零");
+-    get(node_id)?.ok_or_else(|| "改完读不回来".into())
+-}
+-
+-/// 撤销一台设备的准入(丢了电脑 / 冷静期内反悔)。
++/// 撤销一台设备的准入(丢了电脑 / 收回授权)。
+ /// 幂等:没批过也当成功 —— 用户的意图是「这台不许进」,而它本来就进不来。
+ pub fn revoke(node_id: &str, actor: &str) -> Result<(), String> {
+     let node_id = node_id.trim();
+@@ -224,9 +207,8 @@ pub fn is_revoked(node_id: &str) -> bool {
+ //  ① 没有 device_id(全局口令 admin / 老会话 / 本机内部调用)→ 放行,交给原来的角色闸。
+ //     这条是为了**不破坏现状**:桌面自己、owner 令牌、CI 探针走的都是这条。
+ //  ② device_id 就是本机自己 → 放行。桌面登录时会话上记的是本机 NodeId,而本机
+-//     也给自己建了一行契约;要是让它受契约约束,本机排在「第二台设备」时会被自己的
+-//     24 小时冷静期降成只读 —— 自己把自己锁了。
+-//  ③ 有契约 → 契约说了算(冷静期/撤销都已经折进 effective_*)。
++//     也给自己建了一行契约;本机会话仍走角色闸。
++//  ③ 有契约 → 契约说了算(显式权限/撤销都已经折进 effective_*)。
+ //  ④ 有 device_id 但没契约 → 放行,交给角色闸。没契约的是「还没走过设备码那条路」的
+ //     老客户端(手机壳粘 PLRK1 之类),它们本来就要过 owner 闸,这里不额外收紧。
+ 
+@@ -257,12 +239,7 @@ pub fn fs_gate(device_id: &str, need_write: bool) -> Result<(), String> {
+     match g.effective_fs() {
+         FS_RW => Ok(()),
+         FS_RO if !need_write => Ok(()),
+-        FS_RO => Err(if g.in_cooldown() {
+-            "这台设备还在新设备观察期内,暂时只读 —— 在对方机器的「设备与授权」里点「信任这台」即可写"
+-                .into()
+-        } else {
+-            "对方把这台设备设成了只读 —— 请他在「设备与授权」里把盘改成「可读写」".into()
+-        }),
++        FS_RO => Err("对方把这台设备设成了只读 —— 请他在「设备与授权」里把盘改成「可读写」".into()),
+         _ => Err(if g.revoked {
+             "这台设备已被对方移出信任列表".into()
+         } else {
+@@ -283,9 +260,6 @@ pub fn exec_gate(device_id: &str) -> Result<(), String> {
+     };
+     match g.effective_exec() {
+         EXEC_ALLOW => Ok(()),
+-        EXEC_ASK if g.in_cooldown() => {
+-            Err("这台设备还在新设备观察期内,暂不允许远程执行 —— 对方点一下「信任这台」即可".into())
+-        }
+         EXEC_ASK => Err(
+             "对方把这台设备的远程执行设成了「每次问」,而本机还没有弹窗确认通道 —— 请他改成「允许」"
+                 .into(),
+@@ -328,11 +302,7 @@ pub fn grant_by_code(node_id: &str, name: &str) -> Result<Grant, String> {
+ /// `granted_by` 上标记「这一行是拿设备码进来的」。换码时要按它把旧会话清干净。
+ pub const BY_CODE: &str = "code";
+ 
+-/// 「信任这台设备」的完整含义:冷静期清零 + 升到全权。
+-///
+-/// 为什么不复用 [`trust_now`]:那个只清冷静期,对**设备码**进来的设备毫无作用 ——
+-/// 它压根没有冷静期,它的限制是 `fs=ro/exec=none` 这两个档位本身。用户点的那颗按钮
+-/// 心里想的是「这台我认了,放开」,所以两件事必须一起做。
++/// 「信任这台设备」：恢复被撤销的准入并将显式权限升为全权。
+ pub fn trust_fully(node_id: &str, actor: &str) -> Result<Grant, String> {
+     let node_id = node_id.trim();
+     if get(node_id)?.is_none() {
+@@ -352,224 +322,7 @@ pub fn trust_fully(node_id: &str, actor: &str) -> Result<Grant, String> {
+ }
+ 
+ #[cfg(test)]
+-mod gate_tests {
+-    use super::*;
+-
+-    fn tmp(tag: &str) -> std::sync::MutexGuard<'static, ()> {
+-        let g = db::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+-        std::env::set_var(
+-            "POLARIS_COLLAB_DB",
+-            std::env::temp_dir().join(format!(
+-                "grants-gate-{tag}-{}-{}.db",
+-                std::process::id(),
+-                now()
+-            )),
+-        );
+-        g
+-    }
+-
+-    /// 设备码进来的对端:**默认只读、禁执行**。这是用户拍板的那一档。
+-    #[test]
+-    fn code_peer_is_read_only_until_trusted() {
+-        let _g = tmp("code");
+-        let peer = "node-someone-else";
+-        let created = grant_by_code(peer, "小李的笔记本").unwrap();
+-        assert_eq!(created.fs_access, FS_RO);
+-        assert_eq!(created.exec_access, EXEC_NONE);
+-        assert!(!created.auto_mount, "别人的设备不该自动挂进我的盘符");
+-
+-        assert!(fs_gate(peer, false).is_ok(), "读要放行");
+-        let e = fs_gate(peer, true).unwrap_err();
+-        assert!(e.contains("只读"), "写必须被挡住,err={e}");
+-        assert!(exec_gate(peer).unwrap_err().contains("禁止"));
+-
+-        // 机主点「信任这台」→ 一步升到全权。
+-        trust_fully(peer, "本机").unwrap();
+-        assert!(fs_gate(peer, true).is_ok());
+-        assert!(exec_gate(peer).is_ok());
+-    }
+-
+-    /// 重连不能把机主调过的档冲回默认值 —— 那等于「每次重连权限重置一遍」。
+-    #[test]
+-    fn reconnect_keeps_the_owner_decision() {
+-        let _g = tmp("keep");
+-        grant_by_code("node-p", "对方").unwrap();
+-        trust_fully("node-p", "本机").unwrap();
+-        let again = grant_by_code("node-p", "对方").unwrap();
+-        assert_eq!(again.fs_access, FS_RW, "重连不该把 rw 冲回 ro");
+-        // 反过来也一样:降成不挂盘之后,对方重连仍是不挂盘。
+-        update("node-p", None, Some(FS_NONE), None, None, "本机").unwrap();
+-        assert_eq!(grant_by_code("node-p", "对方").unwrap().fs_access, FS_NONE);
+-        assert!(fs_gate("node-p", false).unwrap_err().contains("不挂盘"));
+-    }
+-
+-    /// 踢掉的设备拿着旧码回来也进不去。
+-    #[test]
+-    fn revoked_peer_cannot_reconnect_with_the_code() {
+-        let _g = tmp("revoked");
+-        grant_by_code("node-bad", "谁").unwrap();
+-        revoke("node-bad", "本机").unwrap();
+-        assert!(grant_by_code("node-bad", "谁")
+-            .unwrap_err()
+-            .contains("移出"));
+-        assert!(fs_gate("node-bad", false).is_err());
+-        assert!(exec_gate("node-bad").is_err());
+-    }
+-
+-    /// 本机自己不受契约约束:桌面会话上记的是本机 NodeId,而本机也给自己建了一行契约。
+-    /// 要是让它受约束,本机排在「第二台设备」时会被自己的 24 小时冷静期降成只读 —— 自锁。
+-    #[test]
+-    fn my_own_machine_is_never_gated_by_its_own_grant() {
+-        let _g = tmp("self");
+-        db::meta_set("host_node_id", "node-me").unwrap();
+-        // 造一行最严的契约扣在自己头上。
+-        grant_by_code("node-me", "我自己").unwrap();
+-        update(
+-            "node-me",
+-            None,
+-            Some(FS_NONE),
+-            Some(EXEC_NONE),
+-            None,
+-            "本机",
+-        )
+-        .unwrap();
+-        assert!(fs_gate("node-me", true).is_ok(), "本机不该被自己的契约锁住");
+-        assert!(exec_gate("node-me").is_ok());
+-        // 空 device_id(全局口令 / 老会话 / 本机内部调用)同样豁免。
+-        assert!(fs_gate("", true).is_ok());
+-        assert!(exec_gate("").is_ok());
+-    }
+-
+-    /// 没有契约的设备不额外收紧 —— 老手机壳粘 PLRK1 那条路仍旧只过角色闸。
+-    #[test]
+-    fn unknown_device_falls_back_to_the_role_gate() {
+-        let _g = tmp("unknown");
+-        db::meta_set("host_node_id", "node-me").unwrap();
+-        assert!(fs_gate("node-never-seen", true).is_ok());
+-        assert!(exec_gate("node-never-seen").is_ok());
+-    }
+-
+-    /// 策略 B 的同账号新设备在入方向立即可读写、可执行。
+-    #[test]
+-    fn same_account_new_device_can_read_write_and_execute() {
+-        let _g = tmp("cooldown");
+-        db::meta_set("host_node_id", "node-me").unwrap();
+-        auto_grant_self("node-first", "acct_1", "第一台", true).unwrap();
+-        let (second, _) = auto_grant_self("node-2nd", "acct_1", "新来的", false).unwrap();
+-        assert!(!second.in_cooldown());
+-        assert!(fs_gate("node-2nd", false).is_ok(), "读照旧");
+-        assert!(fs_gate("node-2nd", true).is_ok());
+-        assert!(exec_gate("node-2nd").is_ok());
+-        // 第一台没有冷静期,照旧全权。
+-        assert!(fs_gate("node-first", true).is_ok());
+-        assert!(exec_gate("node-first").is_ok());
+-    }
+-}
++mod gate_tests;
+ 
+ #[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    fn tmp_db(tag: &str) -> std::sync::MutexGuard<'static, ()> {
+-        let g = db::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+-        let p = std::env::temp_dir().join(format!("grants-test-{}-{tag}.db", std::process::id()));
+-        let _ = std::fs::remove_file(&p);
+-        std::env::set_var("POLARIS_COLLAB_DB", &p);
+-        g
+-    }
+-
+-    /// 策略 B 的第一台和后续设备均立即全权。
+-    #[test]
+-    fn both_first_and_second_devices_have_full_contract_permissions() {
+-        let _g = tmp_db("cooldown");
+-        let (first, fresh) = auto_grant_self("node-a", "acct_1", "我的电脑", true).unwrap();
+-        assert!(fresh);
+-        assert!(!first.in_cooldown(), "第一台设备不该有冷静期");
+-        assert_eq!(first.effective_fs(), FS_RW);
+-        assert_eq!(first.effective_exec(), EXEC_ALLOW);
+-        assert!(first.should_mount());
+-
+-        let (second, _) = auto_grant_self("node-b", "acct_1", "NAS", false).unwrap();
+-        assert!(!second.in_cooldown());
+-        assert_eq!(second.fs_access, FS_RW, "库里记的仍是用户批的档");
+-        assert_eq!(second.effective_fs(), FS_RW);
+-        assert_eq!(second.effective_exec(), EXEC_ALLOW);
+-        assert!(second.should_mount(), "全权设备应自动挂载");
+-    }
+-
+-    /// 重连不该把用户手工调过的档位冲回默认值 —— 「每次重启权限重置一遍」正是要修的毛病。
+-    #[test]
+-    fn reconnect_does_not_reset_user_choice() {
+-        let _g = tmp_db("keep");
+-        auto_grant_self("node-a", "acct_1", "NAS", true).unwrap();
+-        update(
+-            "node-a",
+-            None,
+-            Some(FS_RO),
+-            Some(EXEC_NONE),
+-            Some(false),
+-            "wuli",
+-        )
+-        .unwrap();
+-
+-        let (again, fresh) = auto_grant_self("node-a", "acct_1", "NAS", true).unwrap();
+-        assert!(!fresh, "已有契约不该被当成新设备");
+-        assert_eq!(again.fs_access, FS_RO);
+-        assert_eq!(again.exec_access, EXEC_NONE);
+-        assert!(!again.auto_mount);
+-        assert!(!again.should_mount(), "用户关掉自动挂载后就不该再自动挂");
+-    }
+-
+-    /// 「信任」按钮:冷静期当场清零,全权立刻生效。
+-    #[test]
+-    fn trust_clears_cooldown() {
+-        let _g = tmp_db("trust");
+-        auto_grant_self("node-a", "acct_1", "第一台", true).unwrap();
+-        let (g, _) = auto_grant_self("node-b", "acct_1", "新设备", false).unwrap();
+-        assert_eq!(g.effective_fs(), FS_RW);
+-
+-        let g = trust_now("node-b", "wuli").unwrap();
+-        assert!(!g.in_cooldown());
+-        assert_eq!(g.effective_fs(), FS_RW);
+-    }
+-
+-    /// 撤销 = 入方向直接拒 + 出方向不再挂。没批过的设备不算被撤销(它走别的门)。
+-    #[test]
+-    fn revoke_denies_both_directions() {
+-        let _g = tmp_db("revoke");
+-        auto_grant_self("node-a", "acct_1", "旧电脑", true).unwrap();
+-        assert!(!is_revoked("node-a"));
+-
+-        revoke("node-a", "wuli").unwrap();
+-        assert!(is_revoked("node-a"));
+-        let g = get("node-a").unwrap().unwrap();
+-        assert_eq!(g.effective_fs(), FS_NONE);
+-        assert_eq!(g.effective_exec(), EXEC_NONE);
+-        assert!(!g.should_mount());
+-
+-        // 没批过的设备:不是「被撤销」,别越权把正常首登堵死。
+-        assert!(!is_revoked("node-never-seen"));
+-        // 撤销没见过的设备也得成功(丢电脑时用户不该被「它还没登记」挡住)。
+-        revoke("node-ghost", "wuli").unwrap();
+-        assert!(is_revoked("node-ghost"));
+-    }
+-
+-    #[test]
+-    fn bad_levels_are_refused() {
+-        let _g = tmp_db("bad");
+-        auto_grant_self("node-a", "acct_1", "机器", true).unwrap();
+-        assert!(update("node-a", None, Some("everything"), None, None, "x").is_err());
+-        assert!(update("node-a", None, None, Some("root"), None, "x").is_err());
+-        // 改不存在的设备要报错,不能静默建一条出来。
+-        assert!(update("node-zzz", None, Some(FS_RO), None, None, "x").is_err());
+-    }
+-
+-    #[test]
+-    fn drive_hint_survives() {
+-        let _g = tmp_db("drive");
+-        auto_grant_self("node-a", "acct_1", "NAS", true).unwrap();
+-        remember_drive("node-a", "Y:").unwrap();
+-        assert_eq!(get("node-a").unwrap().unwrap().drive_hint, "Y:");
+-        assert!(any_granted().unwrap());
+-    }
+-}
++mod tests;
+diff --git a/src-tauri/crates/polaris-collab/src/collab/grants/contract.rs b/src-tauri/crates/polaris-collab/src/collab/grants/contract.rs
+index 6f4f9dd..9530902 100644
+--- a/src-tauri/crates/polaris-collab/src/collab/grants/contract.rs
++++ b/src-tauri/crates/polaris-collab/src/collab/grants/contract.rs
+@@ -12,6 +12,7 @@ pub struct Grant {
+     pub exec_access: String,
+     pub auto_mount: bool,
+     pub drive_hint: String,
++    /// Legacy storage/serialization only; policy B ignores this timestamp.
+     pub cooldown_until: i64,
+     pub granted_at: i64,
+     pub granted_by: String,
+@@ -19,11 +20,6 @@ pub struct Grant {
+ }
+ 
+ impl Grant {
+-    /// Compatibility field: policy B no longer restricts ordinary access by cooldown.
+-    pub fn in_cooldown(&self) -> bool {
+-        false
+-    }
+-
+     /// Effective disk permission respects explicit restrictions and revocation.
+     pub fn effective_fs(&self) -> &str {
+         if self.revoked {
+diff --git a/src-tauri/crates/polaris-collab/src/collab/grants/gate_tests.rs b/src-tauri/crates/polaris-collab/src/collab/grants/gate_tests.rs
+new file mode 100644
+index 0000000..625236a
+--- /dev/null
++++ b/src-tauri/crates/polaris-collab/src/collab/grants/gate_tests.rs
+@@ -0,0 +1,115 @@
++use super::*;
++
++fn tmp(tag: &str) -> std::sync::MutexGuard<'static, ()> {
++    let g = db::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++    std::env::set_var(
++        "POLARIS_COLLAB_DB",
++        std::env::temp_dir().join(format!(
++            "grants-gate-{tag}-{}-{}.db",
++            std::process::id(),
++            now()
++        )),
++    );
++    g
++}
++
++/// 设备码进来的对端:**默认只读、禁执行**。这是用户拍板的那一档。
++#[test]
++fn code_peer_is_read_only_until_trusted() -> Result<(), String> {
++    let _g = tmp("code");
++    let peer = "node-someone-else";
++    let created = grant_by_code(peer, "小李的笔记本")?;
++    assert_eq!(created.fs_access, FS_RO);
++    assert_eq!(created.exec_access, EXEC_NONE);
++    assert!(!created.auto_mount, "别人的设备不该自动挂进我的盘符");
++
++    assert!(fs_gate(peer, false).is_ok(), "读要放行");
++    let e = fs_gate(peer, true).err().ok_or("expected error")?;
++    assert!(e.contains("只读"), "写必须被挡住,err={e}");
++    assert!(exec_gate(peer).err().ok_or("expected error")?.contains("禁止"));
++
++    // 机主点「信任这台」→ 一步升到全权。
++    trust_fully(peer, "本机")?;
++    assert!(fs_gate(peer, true).is_ok());
++    assert!(exec_gate(peer).is_ok());
++    Ok(())
++}
++
++/// 重连不能把机主调过的档冲回默认值 —— 那等于「每次重连权限重置一遍」。
++#[test]
++fn reconnect_keeps_the_owner_decision() -> Result<(), String> {
++    let _g = tmp("keep");
++    grant_by_code("node-p", "对方")?;
++    trust_fully("node-p", "本机")?;
++    let again = grant_by_code("node-p", "对方")?;
++    assert_eq!(again.fs_access, FS_RW, "重连不该把 rw 冲回 ro");
++    // 反过来也一样:降成不挂盘之后,对方重连仍是不挂盘。
++    update("node-p", None, Some(FS_NONE), None, None, "本机")?;
++    assert_eq!(grant_by_code("node-p", "对方")?.fs_access, FS_NONE);
++    assert!(fs_gate("node-p", false).err().ok_or("expected error")?.contains("不挂盘"));
++    Ok(())
++}
++
++/// 踢掉的设备拿着旧码回来也进不去。
++#[test]
++fn revoked_peer_cannot_reconnect_with_the_code() -> Result<(), String> {
++    let _g = tmp("revoked");
++    grant_by_code("node-bad", "谁")?;
++    revoke("node-bad", "本机")?;
++    assert!(grant_by_code("node-bad", "谁")
++        .err().ok_or("expected error")?
++        .contains("移出"));
++    assert!(fs_gate("node-bad", false).is_err());
++    assert!(exec_gate("node-bad").is_err());
++    Ok(())
++}
++
++/// 本机自己不受契约约束:桌面会话上记的是本机 NodeId,而本机也给自己建了一行契约。
++#[test]
++fn my_own_machine_is_never_gated_by_its_own_grant() -> Result<(), String> {
++    let _g = tmp("self");
++    db::meta_set("host_node_id", "node-me")?;
++    // 造一行最严的契约扣在自己头上。
++    grant_by_code("node-me", "我自己")?;
++    update(
++        "node-me",
++        None,
++        Some(FS_NONE),
++        Some(EXEC_NONE),
++        None,
++        "本机",
++    )
++    ?;
++    assert!(fs_gate("node-me", true).is_ok(), "本机不该被自己的契约锁住");
++    assert!(exec_gate("node-me").is_ok());
++    // 空 device_id(全局口令 / 老会话 / 本机内部调用)同样豁免。
++    assert!(fs_gate("", true).is_ok());
++    assert!(exec_gate("").is_ok());
++    Ok(())
++}
++
++/// 没有契约的设备不额外收紧 —— 老手机壳粘 PLRK1 那条路仍旧只过角色闸。
++#[test]
++fn unknown_device_falls_back_to_the_role_gate() -> Result<(), String> {
++    let _g = tmp("unknown");
++    db::meta_set("host_node_id", "node-me")?;
++    assert!(fs_gate("node-never-seen", true).is_ok());
++    assert!(exec_gate("node-never-seen").is_ok());
++    Ok(())
++}
++
++/// 策略 B 的同账号新设备在入方向立即可读写、可执行。
++#[test]
++fn same_account_new_device_can_read_write_and_execute() -> Result<(), String> {
++    let _g = tmp("same-account");
++    db::meta_set("host_node_id", "node-me")?;
++    auto_grant_self("node-first", "acct_1", "第一台", true)?;
++    auto_grant_self("node-2nd", "acct_1", "新来的", false)?;
++    assert!(fs_gate("node-2nd", false).is_ok(), "读照旧");
++    assert!(fs_gate("node-2nd", true).is_ok());
++    assert!(exec_gate("node-2nd").is_ok());
++    // 第一台也立即全权。
++    assert!(fs_gate("node-first", true).is_ok());
++    assert!(exec_gate("node-first").is_ok());
++    Ok(())
++}
+diff --git a/src-tauri/crates/polaris-collab/src/collab/grants/tests.rs b/src-tauri/crates/polaris-collab/src/collab/grants/tests.rs
+new file mode 100644
+index 0000000..3f7e9e4
+--- /dev/null
++++ b/src-tauri/crates/polaris-collab/src/collab/grants/tests.rs
+@@ -0,0 +1,94 @@
++use super::*;
++
++fn tmp_db(tag: &str) -> std::sync::MutexGuard<'static, ()> {
++    let g = db::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++    let p = std::env::temp_dir().join(format!("grants-test-{}-{tag}.db", std::process::id()));
++    let _ = std::fs::remove_file(&p);
++    std::env::set_var("POLARIS_COLLAB_DB", &p);
++    g
++}
++
++/// 策略 B 的第一台和后续设备均立即全权。
++#[test]
++fn both_first_and_second_devices_have_full_contract_permissions() -> Result<(), String> {
++    let _g = tmp_db("same-account");
++    let (first, fresh) = auto_grant_self("node-a", "acct_1", "我的电脑", true)?;
++    assert!(fresh);
++    assert_eq!(first.effective_fs(), FS_RW);
++    assert_eq!(first.effective_exec(), EXEC_ALLOW);
++    assert!(first.should_mount());
++
++    let (second, _) = auto_grant_self("node-b", "acct_1", "NAS", false)?;
++    assert_eq!(second.fs_access, FS_RW, "库里记的仍是用户批的档");
++    assert_eq!(second.effective_fs(), FS_RW);
++    assert_eq!(second.effective_exec(), EXEC_ALLOW);
++    assert!(second.should_mount(), "全权设备应自动挂载");
++    Ok(())
++}
++
++/// 重连不该把用户手工调过的档位冲回默认值 —— 「每次重启权限重置一遍」正是要修的毛病。
++#[test]
++fn reconnect_does_not_reset_user_choice() -> Result<(), String> {
++    let _g = tmp_db("keep");
++    auto_grant_self("node-a", "acct_1", "NAS", true)?;
++    update(
++        "node-a",
++        None,
++        Some(FS_RO),
++        Some(EXEC_NONE),
++        Some(false),
++        "wuli",
++    )
++    ?;
++
++    let (again, fresh) = auto_grant_self("node-a", "acct_1", "NAS", true)?;
++    assert!(!fresh, "已有契约不该被当成新设备");
++    assert_eq!(again.fs_access, FS_RO);
++    assert_eq!(again.exec_access, EXEC_NONE);
++    assert!(!again.auto_mount);
++    assert!(!again.should_mount(), "用户关掉自动挂载后就不该再自动挂");
++    Ok(())
++}
++
++/// 撤销 = 入方向直接拒 + 出方向不再挂。没批过的设备不算被撤销(它走别的门)。
++#[test]
++fn revoke_denies_both_directions() -> Result<(), String> {
++    let _g = tmp_db("revoke");
++    auto_grant_self("node-a", "acct_1", "旧电脑", true)?;
++    assert!(!is_revoked("node-a"));
++
++    revoke("node-a", "wuli")?;
++    assert!(is_revoked("node-a"));
++    let g = get("node-a")?.ok_or("missing grant")?;
++    assert_eq!(g.effective_fs(), FS_NONE);
++    assert_eq!(g.effective_exec(), EXEC_NONE);
++    assert!(!g.should_mount());
++
++    // 没批过的设备:不是「被撤销」,别越权把正常首登堵死。
++    assert!(!is_revoked("node-never-seen"));
++    // 撤销没见过的设备也得成功(丢电脑时用户不该被「它还没登记」挡住)。
++    revoke("node-ghost", "wuli")?;
++    assert!(is_revoked("node-ghost"));
++    Ok(())
++}
++
++#[test]
++fn bad_levels_are_refused() -> Result<(), String> {
++    let _g = tmp_db("bad");
++    auto_grant_self("node-a", "acct_1", "机器", true)?;
++    assert!(update("node-a", None, Some("everything"), None, None, "x").is_err());
++    assert!(update("node-a", None, None, Some("root"), None, "x").is_err());
++    // 改不存在的设备要报错,不能静默建一条出来。
++    assert!(update("node-zzz", None, Some(FS_RO), None, None, "x").is_err());
++    Ok(())
++}
++
++#[test]
++fn drive_hint_survives() -> Result<(), String> {
++    let _g = tmp_db("drive");
++    auto_grant_self("node-a", "acct_1", "NAS", true)?;
++    remember_drive("node-a", "Y:")?;
++    assert_eq!(get("node-a")?.ok_or("missing grant")?.drive_hint, "Y:");
++    assert!(any_granted()?);
++    Ok(())
++}
+diff --git a/src-tauri/crates/polaris-collab/src/collab/http/tests.rs b/src-tauri/crates/polaris-collab/src/collab/http/tests.rs
+new file mode 100644
+index 0000000..6de338a
+--- /dev/null
++++ b/src-tauri/crates/polaris-collab/src/collab/http/tests.rs
+@@ -0,0 +1,117 @@
++use super::*;
++
++/// Range 解析:标准/开区间/后缀/越界钳制/看不懂回 None(整文件)。
++#[test]
++fn byte_range_parsing() {
++    assert_eq!(parse_byte_range(Some("bytes=0-99"), 1000), Some((0, 99)));
++    assert_eq!(parse_byte_range(Some("bytes=200-"), 1000), Some((200, 999)));
++    assert_eq!(parse_byte_range(Some("bytes=-100"), 1000), Some((900, 999)));
++    assert_eq!(
++        parse_byte_range(Some("bytes=0-9999"), 1000),
++        Some((0, 999)),
++        "end 越界须钳到 len-1"
++    );
++    assert_eq!(
++        parse_byte_range(Some("bytes=500-100"), 1000),
++        None,
++        "倒置区间无效,按整文件"
++    );
++    assert_eq!(
++        parse_byte_range(Some("bytes=2000-"), 1000),
++        None,
++        "起点越界不可满足,按整文件"
++    );
++    assert_eq!(parse_byte_range(None, 1000), None);
++    assert_eq!(parse_byte_range(Some("items=0-1"), 1000), None);
++    assert_eq!(
++        parse_byte_range(Some("bytes=-0"), 1000),
++        None,
++        "-0 无意义按整文件"
++    );
++    assert_eq!(
++        parse_byte_range(Some("bytes=-100"), 0),
++        None,
++        "空文件后缀区间按整文件"
++    );
++    // 多区间只取第一段。
++    assert_eq!(parse_byte_range(Some("bytes=0-1,5-9"), 1000), Some((0, 1)));
++    assert_eq!(httpdate_from_secs(0), "Thu, 01 Jan 1970 00:00:00 GMT");
++}
++
++/// 已压缩格式不再二次压缩(白烧 CPU),其余一律可压。判不准不致命 —— zstd 对
++/// 不可压数据是原样存储 —— 但这份名单直接决定小机器上的 CPU 账单。
++#[test]
++fn precompressed_ext_detection() {
++    for p in [
++        "a/b/photo.JPG",
++        "x.zip",
++        "dir/pkg.tar.gz",
++        "v.mp4",
++        "s.pdf",
++        "app.exe",
++    ] {
++        assert!(is_precompressed(p), "{p} 应判为已压缩");
++    }
++    for p in [
++        "notes.md",
++        "src/main.rs",
++        "a.txt",
++        "data.json",
++        "server.log",
++        "无扩展名",
++    ] {
++        assert!(!is_precompressed(p), "{p} 应判为可压缩");
++    }
++    // 目录名里的点不能误当扩展名。
++    assert!(!is_precompressed("v1.2.3/README"), "只看最后一段的扩展名");
++}
++
++/// 压缩级别的钳制与关闭开关。0 = 彻底不压(链路是千兆内网时该关)。
++#[test]
++fn zstd_level_clamped() {
++    std::env::set_var("POLARIS_FS_ZSTD_LEVEL", "0");
++    assert_eq!(zstd_level(), 0, "0 = 关闭压缩");
++    std::env::set_var("POLARIS_FS_ZSTD_LEVEL", "99");
++    assert_eq!(zstd_level(), 19, "超出上限须钳住,不能把 CPU 烧穿");
++    std::env::set_var("POLARIS_FS_ZSTD_LEVEL", "不是数字");
++    assert_eq!(zstd_level(), 3, "写错按默认,不因配置错误退化成不可用");
++    std::env::remove_var("POLARIS_FS_ZSTD_LEVEL");
++}
++
++/// 自动探测与 env 覆写合在一个测试里跑:环境变量是进程级的,拆成两个测试
++/// 会因并行执行互相污染(一个设着 POLARIS_ADVERTISE_URL,另一个恰好读到)。
++#[test]
++fn advertise_urls_autodetect_and_env_override() {
++    std::env::remove_var("POLARIS_ADVERTISE_URL");
++    for u in detect_advertise_urls(8484) {
++        assert!(u.starts_with("http://"));
++        assert!(!u.contains("127.0.0.1"));
++        assert!(!u.contains("//198.18.") && !u.contains("//198.19."));
++        assert!(u.ends_with(":8484"));
++    }
++    std::env::set_var(
++        "POLARIS_ADVERTISE_URL",
++        "http://nas.example:9000/, https://p.example",
++    );
++    let urls = detect_advertise_urls(8484);
++    std::env::remove_var("POLARIS_ADVERTISE_URL");
++    assert_eq!(
++        urls,
++        vec![
++            "http://nas.example:9000".to_string(),
++            "https://p.example".to_string()
++        ]
++    );
++}
++
++#[test]
++fn tun_fake_ip_range_detection() -> Result<(), std::net::AddrParseError> {
++    let ip = |s: &str| s.parse::<std::net::IpAddr>();
++    assert!(is_tun_fake_ip(&ip("198.18.0.1")?));
++    assert!(is_tun_fake_ip(&ip("198.19.255.254")?));
++    assert!(!is_tun_fake_ip(&ip("198.17.0.1")?));
++    assert!(!is_tun_fake_ip(&ip("198.20.0.1")?));
++    assert!(!is_tun_fake_ip(&ip("192.168.1.5")?));
++    assert!(!is_tun_fake_ip(&ip("100.126.0.21")?));
++    Ok(())
++}
+diff --git a/src-tauri/crates/polaris-collab/src/collab/interconnect/revocations.rs b/src-tauri/crates/polaris-collab/src/collab/interconnect/revocations.rs
+index 71c82e1..51c48bf 100644
+--- a/src-tauri/crates/polaris-collab/src/collab/interconnect/revocations.rs
++++ b/src-tauri/crates/polaris-collab/src/collab/interconnect/revocations.rs
+@@ -105,7 +105,8 @@ pub fn is_revoked(uid: &str, device: &str) -> Result<bool, String> {
+ pub fn require_fresh(uid: &str) -> Result<(), String> {
+     let limit = super::load()?.security.revocation_max_age_secs as i64;
+     let issued: Option<i64> = db::with_conn(|conn| conn.query_row(
+-        "SELECT issued_at FROM cached_revocation_lists WHERE uid=?1", params![uid], |r| r.get(0),
++        "SELECT issued_at FROM cached_revocation_lists WHERE uid=?1 AND document<>''",
++        params![uid], |r| r.get(0),
+     ).optional().map_err(|e| e.to_string()))?;
+     if !issued.is_some_and(|t| db::now() - t <= limit) {
+         return Err("需要联网确认：吊销清单已过期或尚未同步".into());
+@@ -133,7 +134,18 @@ pub fn cached(uid: &str) -> Result<Snapshot, String> {
+     let document: String = db::with_conn(|conn| conn.query_row(
+         "SELECT document FROM cached_revocation_lists WHERE uid=?1", params![uid], |r| r.get(0),
+     ).map_err(|e| e.to_string()))?;
+-    let snapshot: Snapshot = authority::verify_document("PR1", &document, &key)?;
+-    if snapshot.uid != uid { return Err("吊销清单账号不匹配".into()); }
+-    Ok(snapshot)
++    let verified = authority::verify_document::<Snapshot>("PR1", &document, &key)
++        .and_then(|snapshot| {
++            if snapshot.uid != uid { return Err("吊销清单账号不匹配".into()); }
++            Ok(snapshot)
++        });
++    if verified.is_err() {
++        // Clear only the damaged payload, retaining the rollback floor and known revocations.
++        // Compare the payload so a concurrent successful heartbeat is not discarded.
++        db::with_conn(|conn| conn.execute(
++            "UPDATE cached_revocation_lists SET document='' WHERE uid=?1 AND document=?2",
++            params![uid, document],
++        ).map(|_| ()).map_err(|e| e.to_string()))?;
++    }
++    verified
+ }
+diff --git a/src-tauri/crates/polaris-collab/src/collab/interconnect/security_tests.rs b/src-tauri/crates/polaris-collab/src/collab/interconnect/security_tests.rs
+index d7fda0b..f8e1ba7 100644
+--- a/src-tauri/crates/polaris-collab/src/collab/interconnect/security_tests.rs
++++ b/src-tauri/crates/polaris-collab/src/collab/interconnect/security_tests.rs
+@@ -71,6 +71,50 @@ fn tampered_wrong_account_and_unsigned_lists_do_not_replace_cache() -> Result<()
+     Ok(())
+ }
+ 
++#[test]
++fn corrupt_cache_denies_high_risk_until_next_security_heartbeat() -> Result<(), String> {
++    let env = test_env::TestEnv::new("cache-recovery")?;
++    account()?;
++    mesh::enroll("acct_test", "node-a", "Laptop", "linux", "1")?;
++    mesh::enroll("acct_test", "node-b", "Old device", "linux", "1")?;
++    let key = authority::public_key_b64()?;
++    let older = revocations::signed("acct_test")?;
++    let revoked_device = devices::active("acct_test", "node-b")?.device_id;
++    mesh::revoke("acct_test", "node-b")?;
++    let valid = revocations::signed("acct_test")?;
++    std::env::set_var("POLARIS_COLLAB_DB", env.directory.join("member.db"));
++    account()?;
++    pin(&key)?;
++    revocations::accept("acct_test", &valid)?;
++    let payload = json!({"id": 1});
++    gate::require("acct_test", "node-a", "delete_account", &payload)?;
++
++    let mut parts: Vec<String> = valid.split('.').map(String::from).collect();
++    parts[1].push('A');
++    db::open_db()?.execute(
++        "UPDATE cached_revocation_lists SET document=?1 WHERE uid='acct_test'",
++        params![parts.join(".")],
++    ).map_err(|e| e.to_string())?;
++    assert!(gate::require("acct_test", "node-a", "delete_account", &payload).is_err());
++    let stored: String = db::open_db()?.query_row(
++        "SELECT document FROM cached_revocation_lists WHERE uid='acct_test'", [], |r| r.get(0),
++    ).map_err(|e| e.to_string())?;
++    assert!(stored.is_empty(), "damaged signed payload must be cleared");
++    assert!(revocations::require_fresh("acct_test").is_err());
++    assert!(revocations::is_revoked("acct_test", &revoked_device)?);
++    assert!(sync::poll_account_with("acct_test", || Ok(json!({"document": older}))).is_err());
++    assert!(sync::poll_account_with("acct_test", || Err("offline".into())).is_err());
++    assert!(gate::require("acct_test", "node-a", "delete_account", &payload).is_err());
++
++    // Run the next heartbeat's account-refresh path with an injected authority response.
++    assert!(revocations::accounts()?.iter().any(|uid| uid == "acct_test"));
++    sync::poll_account_with("acct_test", || Ok(json!({"document": valid})))?;
++    revocations::require_fresh("acct_test")?;
++    gate::require("acct_test", "node-a", "delete_account", &payload)?;
++    assert!(revocations::is_revoked("acct_test", &revoked_device)?);
++    Ok(())
++}
++
+ #[test]
+ fn offline_session_works_but_stale_high_risk_requires_online_confirmation() -> Result<(), String> {
+     let _env = test_env::TestEnv::new("offline")?;
+diff --git a/src-tauri/crates/polaris-collab/src/collab/interconnect/sync.rs b/src-tauri/crates/polaris-collab/src/collab/interconnect/sync.rs
+index e08feb8..3c75615 100644
+--- a/src-tauri/crates/polaris-collab/src/collab/interconnect/sync.rs
++++ b/src-tauri/crates/polaris-collab/src/collab/interconnect/sync.rs
+@@ -6,9 +6,17 @@ use std::time::Duration;
+ static RUNNING: AtomicBool = AtomicBool::new(false);
+ 
+ pub fn poll_account(url: &str, uid: &str, timeout: Duration) -> Result<(), String> {
+-    let value: serde_json::Value = ureq::AgentBuilder::new().timeout(timeout).build()
+-        .get(&format!("{url}/api/mesh/revocations")).query("uid", uid)
+-        .call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
++    poll_account_with(uid, || {
++        ureq::AgentBuilder::new().timeout(timeout).build()
++            .get(&format!("{url}/api/mesh/revocations")).query("uid", uid)
++            .call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())
++    })
++}
++
++pub(super) fn poll_account_with(
++    uid: &str, fetch: impl FnOnce() -> Result<serde_json::Value, String>,
++) -> Result<(), String> {
++    let value = fetch()?;
+     let document = value["document"].as_str().ok_or("权威未提供签名吊销清单")?;
+     super::revocations::accept(uid, document)
+ }
+diff --git a/src-tauri/crates/polaris-kernel/src/chat/backend/mod.rs b/src-tauri/crates/polaris-kernel/src/chat/backend/mod.rs
+index 0ab1e36..d2ad865 100644
+--- a/src-tauri/crates/polaris-kernel/src/chat/backend/mod.rs
++++ b/src-tauri/crates/polaris-kernel/src/chat/backend/mod.rs
+@@ -76,7 +76,8 @@ impl TurnRequest {
+             account_id: None, timeout: None, legacy: None }
+     }
+ }
+-#[derive(Debug, Clone, Default, Serialize)]
++#[derive(Debug, Clone, Serialize)]
++#[cfg_attr(test, derive(Default))]
+ #[serde(rename_all = "camelCase")]
+ pub struct BackendStatus {
+     pub backend: String,
+@@ -98,6 +99,24 @@ impl BackendStatus {
+             expert_sync_error: None, circuit_open: false, healthy: false, last_error: None }
+     }
+ }
++#[cfg(test)]
++mod status_tests {
++    use super::BackendStatus;
++
++    #[test]
++    fn explicit_backend_status_reports_expert_support_before_sync() -> serde_json::Result<()> {
++        for (backend, synced) in [("pi", Some(false)), ("claude-cli", None)] {
++            let status = BackendStatus::new(backend);
++            assert_eq!(status.backend, backend);
++            assert_eq!(status.experts_synced, synced);
++            assert!(!status.healthy);
++            assert!(status.expert_sync_error.is_none());
++            let value = serde_json::to_value(status)?;
++            assert_eq!(value["expertsSynced"], serde_json::to_value(synced)?);
++        }
++        Ok(())
++    }
++}
+ pub trait AgentBackend: Send + Sync {
+     fn experts_enabled(&self, _enabled: Option<bool>) -> anyhow::Result<bool> {
+         anyhow::bail!("ExpertConfigUnsupported")
+diff --git a/src-tauri/crates/polaris-wiki/src/wiki/compile/tests.rs b/src-tauri/crates/polaris-wiki/src/wiki/compile/tests.rs
+index e53b456..f641aa6 100644
+--- a/src-tauri/crates/polaris-wiki/src/wiki/compile/tests.rs
++++ b/src-tauri/crates/polaris-wiki/src/wiki/compile/tests.rs
+@@ -79,7 +79,11 @@ impl AgentBackend for Fake {
+     fn close(&self, _: &str) -> anyhow::Result<()> { self.closes.fetch_add(1, Ordering::SeqCst); Ok(()) }
+     fn models(&self) -> anyhow::Result<serde_json::Value> { Ok(json!([])) }
+     fn status(&self) -> BackendStatus {
+-        BackendStatus { backend: self.kind.clone(), healthy: true, ..BackendStatus::default() }
++        BackendStatus {
++            backend: self.kind.clone(), agentd_version: None, pid: None, restarts: 0,
++            usage_persist_failures: 0, experts_synced: (self.kind == "pi").then_some(false),
++            expert_sync_error: None, circuit_open: false, healthy: true, last_error: None,
++        }
+     }
+     fn is_running(&self, _: &str) -> bool { false }
+     fn shutdown(&self) {}
+diff --git a/src-tauri/src/mesh.rs b/src-tauri/src/mesh.rs
+index e91b176..1f28a79 100644
+--- a/src-tauri/src/mesh.rs
++++ b/src-tauri/src/mesh.rs
+@@ -14,7 +14,7 @@
+ //!
+ //! 三条设计上的要紧事:
+ //!  · **云端不持有远程盘会话或设备私钥。** 它只签身份断言；对端还要经过自己的成员资格、
+-//!    设备 proof、grant/冷静期与撤销闸。账号中心签名权一旦失陷仍是严重事件（可伪造身份），
++//!    设备 proof、grant 与撤销闸。账号中心签名权一旦失陷仍是严重事件（可伪造身份），
+ //!    因而公网传输必须 HTTPS、authority 必须 pin，不能把“云端不存盘 token”夸成绝对安全。
+ //!  · **设备密钥落本机、可按设备吊销。** 丢一台电脑不必改密码,在别的设备上把它踢出设备网即可。
+ //!  · **对端离线不拆盘。** 只要它还在设备网名册上,盘符就留着,由 fsmount 看门狗等它回来 ——
+@@ -620,8 +620,8 @@ pub async fn mesh_devices() -> Result<Value, String> {
+             d["effectiveFs"] = json!(g.map(|x| x.effective_fs().to_string()).unwrap_or_default());
+             d["execAccess"] = json!(g.map(|x| x.exec_access.clone()).unwrap_or_default());
+             d["autoMount"] = json!(g.map(|x| x.auto_mount).unwrap_or(false));
+-            d["inCooldown"] = json!(g.map(|x| x.in_cooldown()).unwrap_or(false));
+-            d["cooldownUntil"] = json!(g.map(|x| x.cooldown_until).unwrap_or(0));
++            d["inCooldown"] = json!(false);
++            d["cooldownUntil"] = json!(0);
+             d["granted"] = json!(g.is_some());
+             d["localRevoked"] = json!(g.map(|x| x.revoked).unwrap_or(false));
+             d

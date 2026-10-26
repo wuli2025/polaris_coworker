@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22.19.0
 
       - name: Install Rust toolchain (mac universal)
         uses: dtolnay/rust-toolchain@stable
@@ -43,9 +43,25 @@ jobs:
       - name: Install frontend deps
         run: npm install
 
+      - name: Install agentd dependencies
+        working-directory: agentd
+        run: npm ci
+
+      - name: Require bundled MiniMax key
+        # 缺 secret 时 option_env! 会静默编出空 key，新用户落到未登录的官方供应商。宁可构建失败。
+        shell: bash
+        env:
+          POLARIS_BUNDLED_MINIMAX_KEY: ${{ secrets.MINIMAX_API_KEY }}
+        run: |
+          if [ -z "$(printf '%s' "$POLARIS_BUNDLED_MINIMAX_KEY" | tr -d '[:space:]')" ]; then
+            echo "::error::仓库 secret MINIMAX_API_KEY 未配置或为空，发布包将不带内置 MiniMax 额度。"
+            exit 1
+          fi
+
       - name: Build unsigned universal .dmg & publish release
         uses: tauri-apps/tauri-action@v0
         env:
+          POLARIS_BUNDLED_MINIMAX_KEY: ${{ secrets.MINIMAX_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}

@@ -16,7 +16,6 @@ import Onboarding from "./components/Onboarding.vue";
 // 环境页：启动网关已取消（环境改为后台静默托管），这里只作侧栏「环境」视图用
 import EnvDoctor from "./components/EnvDoctor.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
-import DeviceApprovalDialog from "./components/DeviceApprovalDialog.vue";
 import ToastHost from "./components/ToastHost.vue";
 import VoiceOverlay from "./components/VoiceOverlay.vue";
 import BeamStage from "./components/BeamStage.vue";
@@ -188,7 +187,7 @@ onMounted(() => {
   void listen<{ message?: string }>("provider://failover", (p) => {
     if (p?.message) toast.info(p.message);
   });
-  // 环境静默托管(后端 doctor::autopilot):缺 Claude Code 时后台自己装,用户**不用点任何东西**。
+  // 环境状态由 doctor::autopilot 播报；Pi 仅诊断，安装动作由兼容后端守卫。
   // 这里只做**被动播报**——装的时候说一声、装完/失败给个结果,绝不弹窗、不要求操作。
   // 绝大多数启动什么都不缺 → 后端根本不发事件,这里全程静默。
   void listen<{ running?: boolean; finished?: boolean; ok?: boolean; step?: string; message?: string }>(
@@ -450,7 +449,6 @@ function startSbDrag(e: MouseEvent) {
 
     <!-- 自动更新提示条（发现新版本时浮出） -->
     <UpdateBanner />
-    <DeviceApprovalDialog />
 
     <!-- 全局 toast(统一通知出口) + Ctrl+K 命令面板 -->
     <ToastHost />

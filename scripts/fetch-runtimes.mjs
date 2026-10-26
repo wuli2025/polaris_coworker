@@ -5,7 +5,7 @@
 // 抓什么(对应「不再强制用户装 uv / PowerShell 7」):
 //   · uv        —— Python 脚本的统一托管者(一个二进制管解释器+依赖)
 //   · Python    —— python-build-standalone 便携解释器,`uv run` 免联网即可跑
-//   · Git Bash  —— 仅 Windows。Claude Code 在 Windows 上跑 Bash 工具必须有 bash;
+//   · Git Bash  —— 仅 Windows。Pi agent 在 Windows 上跑 Bash 工具需要 bash;
 //                  内置一份 MinGit 后,用户既不用装 PowerShell 7 也不用装 Git。
 //
 // ★ MinGit 的两个坑(2026-07-23 实测,别想当然):
@@ -17,8 +17,8 @@
 //      System32 的同名 exe**(语义完全不同)。这个坑在 Rust 侧堵:见
 //      doctor/bundled.rs 把 usr/bin、mingw64/bin 前插进 claude 子进程的 PATH。
 //
-// 下载源顺序与安装脚本(doctor/install.rs)同一套规矩:自家 R2 打头(发版时传上去、
-// 字节数核对过、出站免费),再公共 GitHub 代理,最后 GitHub 直连。每个源都校验文件头
+// GitHub 资源: 自家 R2 → GitHub 代理 → 官方。Node: 官方 → R2 → POLARIS_NODE_MIRROR。
+// GitHub 代理不能服务 nodejs.org。每个源都校验文件头
 // 魔数 —— 代理挂掉时常回「200 + HTML 错误页」,只看「文件非空」会把错误页当安装包解压。
 
 import {
@@ -34,6 +34,9 @@ import {
   closeSync,
   statSync,
 } from "node:fs";
+import { nodeVersion, nodePlan, checksumFor, verifySha256, componentCurrent } from './runtime/node.mjs';
+import { defaultDepsBase, githubUrls } from './runtime/sources.mjs';
+import { packAgentd } from './pack-agentd.mjs';
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,7 +48,7 @@ const outRoot = join(srcTauri, "runtime");
 
 const isWin = process.platform === "win32";
 const isMac = process.platform === "darwin";
-if (!isWin && !isMac) {
+if (!["win32", "darwin", "linux"].includes(process.platform)) {
   console.log(`[fetch-runtimes] 平台 ${process.platform} 不打包运行时,跳过`);
   process.exit(0);
 }
@@ -62,15 +65,19 @@ const PY_TAG = "20260718"; // python-build-standalone release tag
 const GIT_VER = "2.55.0.3"; // MinGit 资产版本号
 const GIT_TAG = "v2.55.0.windows.3"; // 对应的 release tag
 
-const DEPS_BASE = "https://llmwiki.cloud/downloads/deps";
+const DEPS_BASE = process.env.POLARIS_DEPS_BASE ?? defaultDepsBase;
+const NODE_VER = nodeVersion(JSON.parse(readFileSync(join(here, "../agentd/package.json"))).engines.node, process.env.POLARIS_NODE_VERSION);
 const ZIP_MAGIC = "504b"; // PK
 const GZ_MAGIC = "1f8b";
 
-const arch = process.arch === "arm64" ? "arm64" : "x64";
+const arch = process.arch;
 
 /** 本次平台要抓的组件清单。dir=解压目标(runtime/ 下),strip=解压后要不要提层。 */
 function plan() {
-  const items = [];
+  const items = [nodePlan(NODE_VER, process.platform, arch, {
+    deps: DEPS_BASE, mirror: process.env.POLARIS_NODE_MIRROR,
+  })];
+  if (!isWin && !isMac) return items;
 
   // uv —— 单文件二进制,zip 里就是 uv.exe/uvx.exe(或 uv/uvx),解压到 runtime/uv
   const uvAsset = isWin
@@ -123,13 +130,7 @@ function plan() {
 
 /** 自家 R2 打头,公共代理居中,GitHub 直连兜底 —— 与 doctor/install.rs 同一套顺序。 */
 function ghUrls(repo, tag, asset) {
-  const rel = `https://github.com/${repo}/releases/download/${tag}/${asset}`;
-  return [
-    `${DEPS_BASE}/${asset}`,
-    `https://ghfast.top/${rel}`,
-    `https://ghproxy.net/${rel}`,
-    rel,
-  ];
+  return githubUrls(repo, tag, asset, { deps: DEPS_BASE });
 }
 
 /** 读文件头 n 字节的十六进制 —— 用来识破「200 + HTML 错误页」。 */
@@ -148,7 +149,7 @@ async function download(item, dest) {
   for (const url of item.urls) {
     try {
       console.log(`[fetch-runtimes] ${item.name} ← ${url}`);
-      const res = await fetch(url, { redirect: "follow" });
+      const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(120000) });
       if (!res.ok) {
         console.log(`[fetch-runtimes]   HTTP ${res.status},换下一个源`);
         continue;
@@ -170,6 +171,7 @@ async function download(item, dest) {
         );
         continue;
       }
+      if (item.sha256) verifySha256(readFileSync(dest), item.sha256);
       console.log(`[fetch-runtimes]   ✓ ${(size / 1048576).toFixed(1)}MB`);
       return true;
     } catch (e) {
@@ -189,7 +191,7 @@ function extract(archivePath, destDir, strip) {
 
 /**
  * MinGit 的 sh.exe 就是 bash 本体,但没叫 bash.exe。
- * Claude Code 认的是 CLAUDE_CODE_GIT_BASH_PATH 指向的 bash —— 这里补出来。
+ * Pi 的 shellPath 需要可执行的 bash —— 这里补出来。
  *
  * ★ 只能放在 `usr/bin/`,**不要**再往 `bin/` 放一份(2026-07-23 实测):
  *   msys 的 bash 依赖同目录的 `msys-2.0.dll`,而 `bin/` 下没有这个 dll →
@@ -217,18 +219,22 @@ const stampPath = join(outRoot, ".stamp.json");
 const want = {
   platform: process.platform,
   arch,
+  node: NODE_VER,
   uv: UV_VER,
   python: `${PY_VER}+${PY_TAG}`,
   ...(isWin ? { git: GIT_VER } : {}),
 };
 
+await packAgentd();
+let have;
 // 已抓齐且版本一致 → 秒退
 if (existsSync(stampPath)) {
   try {
-    const have = JSON.parse(readFileSync(stampPath, "utf8"));
+    have = JSON.parse(readFileSync(stampPath, "utf8"));
     const same = JSON.stringify(have) === JSON.stringify(want);
     const intact = items.every((it) =>
       existsSync(join(outRoot, it.dir, it.check))
+        && (it.name !== "git" || existsSync(join(outRoot, "git/usr/bin/bash.exe")))
     );
     if (same && intact) {
       console.log("[fetch-runtimes] 运行时已就绪(版本一致),跳过下载");
@@ -246,9 +252,15 @@ mkdirSync(tmpDir, { recursive: true });
 
 for (const item of items) {
   const target = join(outRoot, item.dir);
-  if (existsSync(join(target, item.check))) {
+  if (componentCurrent(have, want, item.name, existsSync(join(target, item.check)))) {
+    if (item.name === "git" && !existsSync(join(target, "usr/bin/bash.exe"))) materializeBash(target);
     console.log(`[fetch-runtimes] ${item.name} 已在,跳过`);
     continue;
+  }
+  if (item.checksumUrl) {
+    const response = await fetch(item.checksumUrl, { signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw new Error(`Official Node checksums: HTTP ${response.status}`);
+    item.sha256 = checksumFor(await response.text(), item.asset);
   }
   const archivePath = join(tmpDir, item.asset);
   if (!(await download(item, archivePath))) {

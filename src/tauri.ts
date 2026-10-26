@@ -1,3 +1,9 @@
+import type { BucketCosts, PriceCompleteness } from "./types/usageCosts";
+import { runtimeCopy } from "./features/runtime/copy";
+import type { AgentBackendStatus } from "./types/agentRuntime";
+export type { AgentBackendStatus } from "./types/agentRuntime";
+import { previewBackendStatus } from "./types/agentRuntime";
+import type { AgentRuntimeReport } from "./types/doctor";
 /**
  * Typed wrappers around Tauri commands.
  *
@@ -376,7 +382,7 @@ if (typeof window !== "undefined") {
   });
 }
 // 指数退避:1s 起,每次失败翻倍 + 少量抖动,封顶 30s;连上即复位。
-// 避免后端宕机/重启时每 1.5s 硬敲(语义对齐 mobile/src/lib/net.ts)。
+// 避免后端宕机/重启时每 1.5s 硬敲(语义对齐 mobile/src/core/net.ts)。
 const WS_BACKOFF_MIN = 1000;
 const WS_BACKOFF_MAX = 30000;
 let wsBackoff = WS_BACKOFF_MIN;
@@ -435,6 +441,11 @@ function ensureWs(): void {
   } catch {
     ws = null;
   }
+}
+
+export async function interconnectBackendAvailable(): Promise<boolean> {
+  await ensureBackend();
+  return backendMode === "http";
 }
 
 export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -1058,6 +1069,8 @@ export type PermissionMode =
   | "deny";
 
 export interface ChatSendArgs {
+  imagePaths?: string[];
+  thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
   prompt: string;
   permissionMode: PermissionMode;
   useSandbox?: boolean;
@@ -1501,6 +1514,8 @@ export interface KbClaudeMd {
 
 export type ClaudeMdArea = "kb" | "project";
 
+export const agentRuntime = { status: () => invoke<AgentBackendStatus>("agent_backend_status") };
+
 export const claudeMd = {
   listProjects: () => invoke<ProjectClaudeMd[]>("claude_md_list_projects"),
   kbInfo: () => invoke<KbClaudeMd>("claude_md_kb_info"),
@@ -1855,7 +1870,7 @@ export interface ProviderSaveInput {
   /** 完整 settings_config（env 含 base_url + token + 开关） */
   settingsConfig: any;
 }
-export interface TokenBucket {
+export interface TokenBucket extends BucketCosts {
   input: number;
   output: number;
   cacheRead: number;
@@ -1864,7 +1879,7 @@ export interface TokenBucket {
   requests: number;
   cost: number;
 }
-export interface DailyUsage {
+export interface DailyUsage extends PriceCompleteness {
   date: string;
   label: string;
   total: number;
@@ -2055,6 +2070,7 @@ export interface ToolStatus {
   bundled: boolean;
 }
 export interface EnvReport {
+  agentRuntime: AgentRuntimeReport;
   os: string;
   claude: ToolStatus;
   pwsh: ToolStatus;
@@ -2117,7 +2133,7 @@ export interface EnvConflict {
 }
 /** 一条实跑验证的结果 —— 每条都真的起了子进程 */
 export interface VerifyStep {
-  key: "exec" | "terminal" | "shell" | "config" | "auth" | "smoke";
+  key: "exec" | "terminal" | "shell" | "config" | "auth" | "smoke" | "node" | "agentd-entry" | "ping" | "credentials";
   name: string;
   status: "ok" | "fail" | "warn" | "skip";
   detail: string;
@@ -2453,9 +2469,8 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
     case "provider_switch":
       return String(_args?.id ?? "claude-official");
     case "provider_set_link_mode":
-      return Boolean(_args?.link);
     case "provider_set_route_mode":
-      return Boolean(_args?.route);
+      throw new Error("Unsupported: Pi browser preview");
     case "provider_save":
       return "custom-stub";
     case "provider_delete":
@@ -2480,16 +2495,9 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
     case "codex_status":
       return { installed: false, loggedIn: false, authPath: "(browser-only)" };
     case "codex_start_login":
-      return {
-        mode: "device",
-        deviceCode: "stub-device",
-        userCode: "WXYZ-1234",
-        verificationUri: "https://auth.openai.com/codex/device",
-        interval: 5,
-        expiresIn: 900,
-      };
+      throw new Error(runtimeCopy.preview);
     case "codex_poll_login":
-      return { status: "ok" };
+      return { status: "pending" };
     case "codex_login_poll":
     case "claude_login_poll":
       return { status: "idle", message: "" };
@@ -2499,16 +2507,12 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
     case "claude_oauth_status":
       return { loggedIn: false, credPath: "(browser-only)" };
     case "claude_start_login":
-      return {
-        mode: "manual",
-        authorizeUrl: "https://claude.ai/oauth/authorize?code=true",
-        verifier: "stub-verifier",
-        state: "stub-state",
-      };
+      throw new Error(runtimeCopy.preview);
     case "claude_finish_login":
-      return { loggedIn: true, credPath: "(browser stub) ~/.claude/.credentials.json" };
+      return { loggedIn: false, credPath: "(browser preview) ~/Polaris/data/providers.json" };
     case "codex_proxy_info":
       return { running: false, port: 0, lastError: "" };
+    case "agent_backend_status": return { ...previewBackendStatus };
     case "env_check": {
       const tool = (key: string, name: string, found: boolean, required = false): ToolStatus => ({
         key: key as ToolStatus["key"],
@@ -2523,10 +2527,13 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
       });
       return {
         os: "browser",
-        claude: tool("claude", "Claude Code", false, true),
+        agentRuntime: { backend: "pi", nodeReady: false, entryExists: false, handshake: false,
+          protocolVersion: null, piVersion: null, agentdVersion: null, credentialsConfigured: false,
+          legacyActions: false, error: "BrowserPreview" },
+        claude: tool("claude", "Claude Code", false),
         pwsh: tool("pwsh", "PowerShell 7", false),
-        node: tool("node", "Node.js", true),
-        npm: tool("npm", "npm", true),
+        node: tool("node", "Node.js", false, true),
+        npm: tool("npm", "npm", false),
         uv: tool("uv", "uv", false),
         python: tool("python", "Python", false),
         claudeDir: null,
@@ -2590,14 +2597,14 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
       const daily = Array.from({ length: 14 }, (_, i) => {
         const d = new Date(Date.now() - (13 - i) * 86400000);
         const label = `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        return { date: label, label, total: Math.round(300000 + Math.random() * 1600000), cost: +(Math.random() * 6).toFixed(4) };
+        return { date: label, label, total: Math.round(300000 + Math.random() * 1600000), cost: +(Math.random() * 6).toFixed(4), unpricedRequests: 1, hasUnknownCosts: true };
       });
       return {
         available: true,
-        today: { input: 75600, output: 644800, cacheRead: 45506800, cacheCreation: 1637200, total: 720483 + 47144001, requests: 411, cost: 49.107 },
-        week: { input: 280000, output: 64000, cacheRead: 6100000, cacheCreation: 410000, total: 6854000, requests: 248, cost: 112.4 },
-        month: { input: 980000, output: 240000, cacheRead: 22000000, cacheCreation: 1400000, total: 24620000, requests: 940, cost: 421.8 },
-        year: { input: 1900000, output: 520000, cacheRead: 44000000, cacheCreation: 2800000, total: 49220000, requests: 1894, cost: 980.5 },
+        today: { input: 75600, output: 644800, cacheRead: 45506800, cacheCreation: 1637200, total: 720483 + 47144001, requests: 411, cost: 49.107, unpricedRequests: 411, hasUnknownCosts: true, models: [] },
+        week: { input: 280000, output: 64000, cacheRead: 6100000, cacheCreation: 410000, total: 6854000, requests: 248, cost: 112.4, unpricedRequests: 248, hasUnknownCosts: true, models: [] },
+        month: { input: 980000, output: 240000, cacheRead: 22000000, cacheCreation: 1400000, total: 24620000, requests: 940, cost: 421.8, unpricedRequests: 940, hasUnknownCosts: true, models: [] },
+        year: { input: 1900000, output: 520000, cacheRead: 44000000, cacheCreation: 2800000, total: 49220000, requests: 1894, cost: 980.5, unpricedRequests: 1894, hasUnknownCosts: true, models: [] },
         daily,
       };
     }
@@ -2656,6 +2663,12 @@ function browserStub(cmd: string, _args?: Record<string, unknown>): unknown {
       return [];
     case "fable_folder_size":
       return { files: 2, bytes: 4096 };
+    case "context_file_metadata":
+    case "context_file_read":
+    case "context_file_write":
+    case "expert_enabled_get":
+    case "expert_enabled_set":
+      throw new Error("浏览器预览未连接宿主，无法读写实际配置");
     default:
       return null;
   }

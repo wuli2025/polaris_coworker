@@ -765,7 +765,7 @@ fn esc_attr(s: &str) -> String {
 /// 行内支持 `code`、**粗**、*斜*、~~删~~、[链接]()、![图]()、裸链接。
 ///
 /// 刻意不引三方 md crate:同屏页只求「和手机上看起来一样」,这套子集足够,
-/// 且渲染逻辑跟手机端 `mobile/src/lib/md.ts` 同款取舍,两端观感一致。
+/// 且渲染逻辑跟手机端 `mobile/src/core/md.ts` 同款取舍,两端观感一致。
 fn md_to_html(src: &str) -> String {
     let lines: Vec<&str> = src.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     let mut out = String::with_capacity(src.len() * 2);

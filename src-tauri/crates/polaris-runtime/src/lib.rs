@@ -6,7 +6,6 @@
 //! 别名照旧走 `crate::runtime::…` 路径,调用方零改动)。
 // host shim(双壳事件广播 AppHandle 替身): server 壳与桌面内嵌协作主机共用,
 // 引擎 crate 在 `cfg(not(feature = "desktop"))` 下经各自根别名取用。
-pub mod deploy;
 pub mod host;
 pub mod http;
 pub mod paths;

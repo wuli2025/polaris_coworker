@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FcCluster } from "../../tauri";
-import { clearClusterNav, drillOrSelect, selectClusterFiles, toggleFilter, type ClusterNav } from "./nav";
+import { applyFacet, clearClusterNav, drillOrSelect, selectClusterFiles, toggleFilter, type ClusterNav } from "./nav";
 
 const clusters: FcCluster[] = [
   { id: 1, label: "工作", color: "#111", keywords: "", size: 10, parent: 0 },
