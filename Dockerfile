@@ -74,7 +74,9 @@ WORKDIR /build/src-tauri
 # --features collab-net:让 polaris-server 起 iroh host_listen 暴露 NodeId(P2P 直连 + fsface 远程盘)。
 # 只用于让 key 轮换后本层缓存失效（CI 传 key 的 sha256 前缀，不含 key 本身）。
 ARG POLARIS_BUNDLED_KEY_REV=
-RUN --mount=type=secret,id=POLARIS_BUNDLED_MINIMAX_KEY,env=POLARIS_BUNDLED_MINIMAX_KEY cargo build --release -p polaris-cli --bin polaris-server --features collab-net \
+RUN --mount=type=secret,id=POLARIS_BUNDLED_MINIMAX_KEY,env=POLARIS_BUNDLED_MINIMAX_KEY \
+    --mount=type=secret,id=POLARIS_BUNDLED_FALLBACK_KEY,env=POLARIS_BUNDLED_FALLBACK_KEY \
+    cargo build --release -p polaris-cli --bin polaris-server --features collab-net \
     && (strip target/release/polaris-server || true)
 
 # ── stage 3: 运行层 ────────────────────────────────────────────

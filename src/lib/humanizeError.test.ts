@@ -5,7 +5,7 @@ describe("humanizeError", () => {
   it("内置共享额度的出路不会被 429/余额关键词分支吞掉", () => {
     const raw =
       "MODEL_RATE_LIMIT: 模型请求受到限流，请稍后重试。 提供商原因：429 insufficient balance" +
-      "（当前用的是 Polaris 内置的共享免费额度，可能已用完或正忙。到「设置 → API 供应商 → MiniMax」填上你自己的 key 即可继续使用。）";
+      "（当前用的是 Polaris 内置的共享免费额度，可能已用完或正忙。到「设置 → API 供应商」给当前供应商填上你自己的 key 即可继续使用。）";
     const out = humanizeError(new Error(raw));
     expect(out).toContain("内置的共享免费额度");
     expect(out).toContain("填上你自己的 key");

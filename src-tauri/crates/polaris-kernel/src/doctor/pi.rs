@@ -42,7 +42,8 @@ pub(crate) fn credentials_ready(root: &Value) -> bool {
     }))
 }
 fn store_ready() -> bool {
-    if crate::provider::store::bundled::available() { return true; }
+    use crate::provider::store::bundled;
+    if bundled::available() || bundled::fallback_available() { return true; }
     crate::provider::credential_file::provider_store_path()
         .and_then(|p| crate::provider::credential_file::read_root(&p).ok())
         .is_some_and(|v| credentials_ready(&v))

@@ -39,3 +39,22 @@ test("bundled credential authenticates without persistence, lists no key and red
     assert.equal(result.message.includes("Bearer secret"), false);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("primary and fallback bundled credentials resolve independently; user keys still win", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bundled-fallback-"));
+  try {
+    const path = join(dir, "providers.json");
+    await writeFile(path, JSON.stringify({ current_id: "minimax", items: [] }));
+    const redactor = new Redactor();
+    const store = new FileCredentials(path, redactor, undefined, [
+      { id: "minimax", key: "primary-private" }, { id: "llmwiki-grok", key: "fallback-private" },
+    ]);
+    assert.deepEqual(await store.read("minimax"), { type: "api_key", key: "primary-private" });
+    assert.deepEqual(await store.read("llmwiki-grok"), { type: "api_key", key: "fallback-private" });
+    assert.equal(await store.read("other"), undefined);
+    assert.deepEqual((await store.list()).map((e) => e.providerId).sort(), ["llmwiki-grok", "minimax"]);
+    assert.equal(redactor.text("fallback-private").includes("fallback-private"), false);
+    await store.modify("llmwiki-grok", async () => ({ type: "api_key", key: "user-key" }));
+    assert.deepEqual(await store.read("llmwiki-grok"), { type: "api_key", key: "user-key" });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

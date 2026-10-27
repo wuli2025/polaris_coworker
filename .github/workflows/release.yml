@@ -128,21 +128,26 @@ jobs:
         working-directory: agentd
         run: npm ci
 
-      - name: Require bundled MiniMax key
-        # 缺 secret 时 option_env! 会静默编出空 key，新用户落到未登录的官方供应商。宁可构建失败。
+      - name: Report bundled model keys
+        # 不拦构建：主通道 MiniMax 与备用 Grok 任一在场即可开箱用；都缺时只警告。
         shell: bash
         env:
           POLARIS_BUNDLED_MINIMAX_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          POLARIS_BUNDLED_FALLBACK_KEY: ${{ secrets.XAI_API_KEY }}
         run: |
-          if [ -z "$(printf '%s' "$POLARIS_BUNDLED_MINIMAX_KEY" | tr -d '[:space:]')" ]; then
-            echo "::error::仓库 secret MINIMAX_API_KEY 未配置或为空，发布包将不带内置 MiniMax 额度。"
-            exit 1
+          blank() { [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; }
+          blank "$POLARIS_BUNDLED_MINIMAX_KEY" && echo "::warning::secret MINIMAX_API_KEY 未配置，主通道 MiniMax 不带内置额度。"
+          blank "$POLARIS_BUNDLED_FALLBACK_KEY" && echo "::warning::secret XAI_API_KEY 未配置，备用通道 Grok 不带内置额度。"
+          if blank "$POLARIS_BUNDLED_MINIMAX_KEY" && blank "$POLARIS_BUNDLED_FALLBACK_KEY"; then
+            echo "::warning::两个内置通道都没有 key，新用户需要自己填 API key 才能用。"
           fi
+          exit 0
 
       - name: Build, sign & publish release
         uses: tauri-apps/tauri-action@v0
         env:
           POLARIS_BUNDLED_MINIMAX_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          POLARIS_BUNDLED_FALLBACK_KEY: ${{ secrets.XAI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

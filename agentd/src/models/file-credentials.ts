@@ -6,14 +6,19 @@ export type { LockOptions } from "./credential-lock.ts";
 import type { Credential, CredentialStore, AuthOperationOptions } from "@earendil-works/pi-ai";
 import { Redactor } from "./credentials.ts";
 
+export type BundledCredential = { id: string; key: string };
+
 /** Shared generation-directory lock contract with Rust credential_lock.rs. */
 export class FileCredentials implements CredentialStore {
+  /** Build-time credentials (primary + fallback); user-saved credentials always win. */
+  private readonly bundled: BundledCredential[];
   constructor(readonly path: string, private readonly redactor: Redactor,
     private readonly locks: LockOptions = { timeoutMs: 30000, pollMs: 25 },
-    private readonly bundled?: { id: string; key: string }) {
-    if (bundled) {
-      if (!bundled.id.trim() || !bundled.key.trim()) throw new Error("BundledCredentialInvalid");
-      this.redactor.add(bundled.key);
+    bundled?: BundledCredential | BundledCredential[]) {
+    this.bundled = bundled === undefined ? [] : Array.isArray(bundled) ? bundled : [bundled];
+    for (const entry of this.bundled) {
+      if (!entry.id.trim() || !entry.key.trim()) throw new Error("BundledCredentialInvalid");
+      this.redactor.add(entry.key);
     }
     if (!path || !Number.isSafeInteger(locks.timeoutMs) || locks.timeoutMs <= 0
       || !Number.isSafeInteger(locks.maxHoldMs ?? DEFAULT_MAX_HOLD_MS) || (locks.maxHoldMs ?? DEFAULT_MAX_HOLD_MS) <= 0
@@ -62,13 +67,14 @@ export class FileCredentials implements CredentialStore {
     const entries = (await this.root()).credentials;
     const saved = entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
     if (saved) return saved;
-    return this.bundled?.id === id ? { type: "api_key", key: this.bundled.key } : undefined;
+    const builtIn = this.bundled.find((entry) => entry.id === id);
+    return builtIn ? { type: "api_key", key: builtIn.key } : undefined;
   }
   async list(options?: AuthOperationOptions) {
     options?.signal?.throwIfAborted();
     const entries = Object.entries((await this.root()).credentials ?? {}).map(([providerId, c]) => ({ providerId, type: c.type }));
-    if (this.bundled && !entries.some((entry) => entry.providerId === this.bundled!.id)) {
-      entries.push({ providerId: this.bundled.id, type: "api_key" });
+    for (const builtIn of this.bundled) {
+      if (!entries.some((entry) => entry.providerId === builtIn.id)) entries.push({ providerId: builtIn.id, type: "api_key" });
     }
     return entries;
   }

@@ -8,13 +8,17 @@ import { publicError } from "./protocol/errors.ts";
 import { JsonlReader, JsonlWriter } from "./protocol/jsonl.ts";
 
 const redactor = new Redactor();
-const bundledKey = process.env.POLARIS_BUNDLED_MINIMAX_KEY?.trim();
-const bundledId = process.env.POLARIS_BUNDLED_PROVIDER_ID?.trim();
-const bundled = bundledKey && bundledId ? { id: bundledId, key: bundledKey } : undefined;
-if (bundled) redactor.add(bundled.key);
-// Do not pass the build credential to tools spawned by the daemon.
-delete process.env.POLARIS_BUNDLED_MINIMAX_KEY;
-delete process.env.POLARIS_BUNDLED_PROVIDER_ID;
+// Build credentials: primary (MiniMax) and the fallback gateway. Either may be absent.
+const bundled = ([
+  ["POLARIS_BUNDLED_PROVIDER_ID", "POLARIS_BUNDLED_MINIMAX_KEY"],
+  ["POLARIS_BUNDLED_FALLBACK_ID", "POLARIS_BUNDLED_FALLBACK_KEY"],
+] as const).flatMap(([idVar, keyVar]) => {
+  const id = process.env[idVar]?.trim(), key = process.env[keyVar]?.trim();
+  // Do not pass the build credential to tools spawned by the daemon.
+  delete process.env[idVar]; delete process.env[keyVar];
+  return id && key ? [{ id, key }] : [];
+});
+for (const entry of bundled) redactor.add(entry.key);
 const output = new JsonlWriter(process.stdout, redactor);
 const logs = new JsonlWriter(process.stderr, redactor);
 // Use the same ordered writer for structured logs, without parsing user input as logs.

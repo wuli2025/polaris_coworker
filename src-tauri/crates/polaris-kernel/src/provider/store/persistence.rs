@@ -75,7 +75,8 @@ pub fn init(_app: &AppHandle) -> Result<()> {
     }
 
     // MiniMax 只持久化元数据；内置凭据留在运行时。Kimi 保留旧兼容入口。
-    let gifted_minimax = bundled::seed(&mut store, bundled::available());
+    let gifted_minimax = bundled::seed(&mut store, bundled::available())
+        | bundled::seed_fallback(&mut store, bundled::fallback_available());
     let gifted_kimi = seed_gift_kimi(&mut store, &dir);
 
     if store.current_id.is_empty() { store.current_id = "claude-official".into(); }
