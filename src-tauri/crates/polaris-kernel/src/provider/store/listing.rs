@@ -26,7 +26,8 @@ pub fn image_gen_capability() -> (String, bool) {
 pub fn provider_list() -> Result<ProviderListResult, String> {
     let store = STORE.read().clone();
     let mut providers = build_views(&store);
-    let current_id = detect_current(&providers, &store);
+    let mut current_id = detect_current(&providers, &store);
+    bundled::present(&mut providers, &mut current_id);
     for p in providers.iter_mut() {
         mask_view(p);
     }

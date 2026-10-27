@@ -1,6 +1,9 @@
 use super::*;
 #[cfg_attr(feature = "desktop", tauri::command(async))]
 pub fn provider_switch(id: String) -> Result<String, String> {
+    // 内置入口在主通道没 key 时由备用接手;返回给前端的仍是它点的那个 id(列表里只有它)。
+    let requested = id;
+    let id = bundled::switch_target(&requested);
     let store = STORE.read().clone();
     let views = build_views(&store);
     let v = views
@@ -17,7 +20,7 @@ pub fn provider_switch(id: String) -> Result<String, String> {
         persist_checked()?;
         crate::chat::backend::selected().map_err(|_| "AgentBackendUnavailable")?
             .provider_apply(&id).map_err(|e| e.to_string())?;
-        return Ok(id);
+        return Ok(requested);
     }
     // Legacy process env/settings mutations still serialize independently.
     static LEGACY_SWITCH: Lazy<parking_lot::Mutex<()>> = Lazy::new(|| parking_lot::Mutex::new(()));
@@ -39,7 +42,7 @@ pub fn provider_switch(id: String) -> Result<String, String> {
         selection::changed();
     }
     persist();
-    Ok(id)
+    Ok(requested)
 }
 
 #[cfg_attr(feature = "desktop", tauri::command(async))]

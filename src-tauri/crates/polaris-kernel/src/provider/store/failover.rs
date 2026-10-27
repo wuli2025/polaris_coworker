@@ -53,14 +53,22 @@ pub fn note_provider_failure(id: &str) {
     };
     match provider_switch(next.id.clone()) {
         Ok(_) => {
-            let msg = format!("供应商「{failed_name}」连续失败, 已自动切换到「{}」", next.name);
+            // 内置主通道 → 内置备用:对用户是同一个入口,只说「换了备用模型」。
+            let internal = id == bundled::ID && next.id == bundled::FALLBACK_ID;
+            let (to, to_name, msg) = if internal {
+                (bundled::ID.to_string(), bundled::DISPLAY_NAME.to_string(),
+                 format!("{}繁忙, 已自动切换到备用模型", bundled::DISPLAY_NAME))
+            } else {
+                (next.id.clone(), next.name.clone(),
+                 format!("供应商「{failed_name}」连续失败, 已自动切换到「{}」", next.name))
+            };
             eprintln!("[provider-failover] {msg}");
             emit_failover(&json!({
                 "kind": "switched",
                 "from": id,
                 "fromName": failed_name,
-                "to": next.id,
-                "toName": next.name,
+                "to": to,
+                "toName": to_name,
                 "message": msg,
             }));
         }

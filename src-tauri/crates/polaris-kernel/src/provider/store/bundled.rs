@@ -4,9 +4,15 @@ pub const ID: &str = "minimax";
 pub const BASE_URL: &str = "https://api.minimaxi.com/anthropic";
 pub const MODEL: &str = "MiniMax-M3";
 pub const CODEX_MODEL: &str = "gpt-6-astra";
-pub fn key() -> &'static str {
-    option_env!("POLARIS_BUNDLED_MINIMAX_KEY").unwrap_or("").trim()
+/// 构建期 XOR 掩码还原(见 polaris-kernel/build.rs);未注入时为空串。
+fn reveal(obf: &[u8], pad: &[u8]) -> String {
+    if obf.is_empty() || pad.is_empty() { return String::new(); }
+    let bytes: Vec<u8> = obf.iter().enumerate().map(|(i, b)| b ^ pad[i % pad.len()]).collect();
+    String::from_utf8(bytes).unwrap_or_default().trim().to_string()
 }
+static KEY: Lazy<String> = Lazy::new(|| reveal(crate::provider::BUNDLED_MINIMAX_OBF, crate::provider::BUNDLED_MINIMAX_PAD));
+static FALLBACK_KEY: Lazy<String> = Lazy::new(|| reveal(crate::provider::BUNDLED_FALLBACK_OBF, crate::provider::BUNDLED_FALLBACK_PAD));
+pub fn key() -> &'static str { KEY.as_str() }
 pub fn available() -> bool { !key().is_empty() }
 
 /// 备用通道:llmwiki 网关的 Anthropic 兼容端点(Grok)。MiniMax 没编进 key 时它就是默认,
@@ -14,8 +20,44 @@ pub fn available() -> bool { !key().is_empty() }
 pub const FALLBACK_ID: &str = "llmwiki-grok";
 pub const FALLBACK_BASE_URL: &str = "https://api.llmwiki.cloud";
 pub const FALLBACK_MODEL: &str = "grok-4.7-latest";
-pub fn fallback_key() -> &'static str {
-    option_env!("POLARIS_BUNDLED_FALLBACK_KEY").unwrap_or("").trim()
+pub fn fallback_key() -> &'static str { FALLBACK_KEY.as_str() }
+
+/// 内置福利对用户只呈现**一个**入口:主通道 MiniMax-M3,繁忙/没编进 key 时由备用模型接手。
+/// 名字如实写「内置免费额度」,不冒用任何一家供应商的名义。
+pub const DISPLAY_NAME: &str = "内置免费额度";
+fn display_note() -> &'static str { note_for(available(), fallback_available()) }
+fn note_for(primary: bool, fallback: bool) -> &'static str {
+    match (primary, fallback) {
+        (true, true) => "MiniMax-M3 · 繁忙时自动切换备用模型",
+        (true, false) => "MiniMax-M3",
+        _ => "备用模型",
+    }
+}
+
+/// 用户在 Dock 里点内置入口时真正该落到的供应商:主通道没 key 就直接走备用。
+pub fn switch_target(id: &str) -> String { target_for(id, available(), fallback_available()) }
+fn target_for(id: &str, primary: bool, fallback: bool) -> String {
+    if id == ID && !primary && fallback { FALLBACK_ID.into() } else { id.into() }
+}
+
+/// 出给前端的列表:备用条目不单列,正在用备用时当前项仍显示为内置入口。
+pub(super) fn present(views: &mut Vec<ProviderView>, current: &mut String) {
+    present_with(views, current, available(), fallback_available());
+}
+fn present_with(views: &mut Vec<ProviderView>, current: &mut String, primary: bool, fallback: bool) {
+    if !fallback { return; }
+    let fallback_builtin = views.iter().any(|v| v.id == FALLBACK_ID && v.auth_token.is_empty());
+    if !fallback_builtin { return; } // 用户给它填了自己的 key,就是一个普通供应商
+    views.retain(|v| v.id != FALLBACK_ID);
+    if current == FALLBACK_ID { *current = ID.into(); }
+    if !primary {
+        // 主通道没 key 时内置入口由备用撑着,照样显示为可用。
+        if let Some(v) = views.iter_mut().find(|v| v.id == ID && v.auth_token.is_empty()) {
+            v.has_key = true;
+            v.name = DISPLAY_NAME.into();
+            v.note = note_for(primary, fallback).into();
+        }
+    }
 }
 pub fn fallback_available() -> bool { !fallback_key().is_empty() }
 fn is_builtin(id: &str) -> bool {
@@ -85,7 +127,7 @@ pub(super) fn seed_fallback(store: &mut Store, enabled: bool) -> bool {
     let mut changed = false;
     if !store.items.iter().any(|p| p.id == FALLBACK_ID) {
         store.items.push(StoredProvider {
-            id: FALLBACK_ID.into(), name: "Grok（备用）".into(), note: "内置".into(),
+            id: FALLBACK_ID.into(), name: "内置免费额度（备用模型）".into(), note: "内置".into(),
             token_field: DEFAULT_TOKEN_FIELD.into(), protocol: "anthropic".into(),
             settings_config: config_with_model(
                 default_config(FALLBACK_BASE_URL, DEFAULT_TOKEN_FIELD, ""), FALLBACK_MODEL),
@@ -134,7 +176,8 @@ pub fn exhausted_hint(provider: &str, code: &str, message: &str) -> Option<&'sta
 pub(super) fn mark(view: &mut ProviderView, enabled: bool) {
     if enabled && view.id == ID && view.auth_token.is_empty() {
         view.has_key = true;
-        view.note = "内置".into();
+        view.name = DISPLAY_NAME.into();
+        view.note = display_note().into();
     }
 }
 pub(super) fn mark_fallback(view: &mut ProviderView, enabled: bool) {
@@ -157,7 +200,7 @@ mod tests {
         let mut view = build_views(&store).into_iter().find(|v| v.id == ID).unwrap();
         mark(&mut view, true);
         mask_view(&mut view);
-        assert_eq!(view.note, "内置");
+        assert_eq!(view.name, DISPLAY_NAME);
         assert!(view.auth_token.is_empty());
         assert!(view.settings_config["env"].get(DEFAULT_TOKEN_FIELD).is_none());
         let translated = pi_translate::translate(&view, &[], &super::super::super::pi_config::load().unwrap()).unwrap();
@@ -214,6 +257,38 @@ mod tests {
         creds.insert(ID.into(), json!({"type":"api_key","key":"user"}));
         assert!(!retire_legacy_gift(&mut mine, &mut creds, true));
         assert_eq!(creds[ID]["key"], "user");
+    }
+    #[test]
+    fn builtin_shows_as_one_entry_and_routes_to_available_channel() {
+        let mut store = Store::default();
+        seed(&mut store, true);
+        seed_fallback(&mut store, true);
+        let views = build_views(&store);
+
+        // 两个都有:备用不单列;故障转移后当前是备用,对外仍是内置入口。
+        let mut list = views.clone();
+        let mut current = FALLBACK_ID.to_string();
+        present_with(&mut list, &mut current, true, true);
+        assert!(list.iter().all(|v| v.id != FALLBACK_ID));
+        assert_eq!(current, ID);
+
+        // 只有备用 key:内置入口照样显示可用,点它落到备用。
+        let mut list = views.clone();
+        let mut current = FALLBACK_ID.to_string();
+        present_with(&mut list, &mut current, false, true);
+        let entry = list.iter().find(|v| v.id == ID).unwrap();
+        assert!(entry.has_key);
+        assert_eq!(entry.name, DISPLAY_NAME);
+        assert_eq!(target_for(ID, false, true), FALLBACK_ID);
+        assert_eq!(target_for(ID, true, true), ID);
+        assert_eq!(target_for("custom", false, true), "custom");
+
+        // 没有备用 key:列表原样。
+        let mut list = views.clone();
+        let mut current = ID.to_string();
+        present_with(&mut list, &mut current, true, false);
+        assert_eq!(list.len(), views.len());
+        assert_eq!(note_for(true, true), "MiniMax-M3 · 繁忙时自动切换备用模型");
     }
     #[test]
     fn exhaustion_detection_is_narrow() {
