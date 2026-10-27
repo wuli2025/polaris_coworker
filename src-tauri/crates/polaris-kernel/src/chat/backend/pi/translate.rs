@@ -96,6 +96,11 @@ impl Translator {
                 self.error_seen = true;
                 let hint = self.provider.as_deref()
                     .and_then(|p| crate::provider::store::bundled::exhausted_hint(p, &code, &message));
+                if code == "MODEL_AUTH" {
+                    if let Some(provider) = self.provider.clone() {
+                        std::thread::spawn(move || crate::provider::store::bundled::note_auth_failure(&provider, "MODEL_AUTH"));
+                    }
+                }
                 out.push(self.make("error", Some(match hint {
                     Some(hint) => format!("{code}: {message}{hint}"),
                     None => format!("{code}: {message}"),

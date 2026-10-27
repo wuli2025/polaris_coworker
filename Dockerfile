@@ -73,7 +73,7 @@ WORKDIR /build/src-tauri
 # 注意括号:|| true 只容忍 strip 失败,绝不能吞 cargo 的失败(踩过——binary not found 才炸)
 # --features collab-net:让 polaris-server 起 iroh host_listen 暴露 NodeId(P2P 直连 + fsface 远程盘)。
 # 只用于让 key 轮换后本层缓存失效（CI 传 key 的 sha256 前缀，不含 key 本身）。
-ARG POLARIS_BUNDLED_KEY_REV=
+ARG POLARIS_BUNDLED_CACHE_REV=
 RUN --mount=type=secret,id=POLARIS_BUNDLED_MINIMAX_KEY,env=POLARIS_BUNDLED_MINIMAX_KEY \
     --mount=type=secret,id=POLARIS_BUNDLED_FALLBACK_KEY,env=POLARIS_BUNDLED_FALLBACK_KEY \
     cargo build --release -p polaris-cli --bin polaris-server --features collab-net \

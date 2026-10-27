@@ -219,7 +219,7 @@ fn my_node() -> String {
 }
 
 /// 这个 device_id 是不是「不受契约约束」的自己人(见上面的 ①②④)。
-pub(crate) fn exempt(device_id: &str) -> bool {
+fn exempt(device_id: &str) -> bool {
     let d = device_id.trim();
     if d.is_empty() {
         return true;

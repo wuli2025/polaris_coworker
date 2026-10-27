@@ -184,11 +184,12 @@ pub async fn serve() -> anyhow::Result<()> {
         )),
     };
 
-    // 免口令开关做成参数:主监听口按配置来,iroh 隧道的上游口一律要凭据(见下方 set_upstream_port)。
-    let make_router = |open_no_auth: bool| {
-    let state = AppState { open_no_auth, ..state.clone() };
-    let api_state = ApiState { open_no_auth, ..api_state.clone() };
-    let collab_state = collab_state.clone();
+    // 免口令开关与机器口令做成参数:主监听口按配置来,iroh 隧道的上游口一律要凭据
+    // (见下方 set_upstream_port)。
+    let make_router = |open_no_auth: bool, auth_token: Arc<Option<String>>| {
+    let state = AppState { open_no_auth, auth_token: auth_token.clone(), ..state.clone() };
+    let api_state = ApiState { open_no_auth, auth_token: auth_token.clone(), ..api_state.clone() };
+    let collab_state = crate::collab::http::CollabState { auth_token, ..collab_state.clone() };
     Router::new()
         .route("/api/health", get(health))
         .route("/api/live", get(health))
@@ -236,7 +237,7 @@ pub async fn serve() -> anyhow::Result<()> {
         // 不放行凭证)即可,顺带自动处理 OPTIONS 预检。同源的 Docker/Web 前端不受影响。
         .layer(CorsLayer::permissive())
     };
-    let app_router = make_router(open_no_auth);
+    let app_router = make_router(open_no_auth, auth_token.clone());
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     // 隧道上游对齐:服务器壳的真实端口告知 tunnel(与 hosting.rs 同理)。
@@ -250,7 +251,13 @@ pub async fn serve() -> anyhow::Result<()> {
             let tunnel_listener =
                 tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
             let tunnel_port = tunnel_listener.local_addr()?.port();
-            let tunnel_router = make_router(false);
+            // 光关掉免口令不够:没口令时应用面还有「开放模式」兜底合成 owner。给这个口配
+            // 一把谁都不知道的随机口令 —— 与桌面内嵌主机同一模型 —— 落进「必须登录」分支,
+            // 只认会话 token(login_assertion / connect / join 换来的),机器口令永远对不上。
+            let tunnel_router = make_router(
+                false,
+                Arc::new(Some(crate::collab::auth::random_token())),
+            );
             tokio::spawn(async move {
                 let served = axum::serve(
                     tunnel_listener,

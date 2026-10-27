@@ -160,7 +160,7 @@ jobs:
           build-args: |
             POLARIS_BUILD_REVISION=${{ github.sha }}
             POLARIS_BUILD_VERSION=${{ steps.app.outputs.version }}
-            POLARIS_BUNDLED_KEY_REV=${{ steps.keyrev.outputs.rev }}
+            POLARIS_BUNDLED_CACHE_REV=${{ steps.keyrev.outputs.rev }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: mode=max

@@ -382,19 +382,20 @@ fn invite_code_accepts_bare_lowercase_share_and_plr1_forms() {
 /// 用 tmp_env 里的临时签名密钥给一组 claims 现签一张真断言,
 /// 并把本机钉在这把钥匙上 —— 让 login_with_assertion 的验签走真路径,不绕过。
 /// 远端 HTTP 入口不得拿到「自己人」档:未绑定断言可以随意自报 deviceId,
-/// 空值或冒充主机 NodeId 都会让 grants 跳过撤销/盘闸/执行闸。
+/// 空值会让 grants 跳过撤销/盘闸/执行闸。本机前端(hostSelf 登记的 deviceId)照常放行。
 #[test]
-fn remote_login_rejects_blank_or_host_device() {
+fn remote_login_rejects_blank_device() {
     let _g = tmp_env();
     let me = claims_of("acct_1", "alice", "a@b.com");
     upsert_member(&me, Admission::ExistingOnly).unwrap();
     db::meta_set("host_node_id", "node-host").unwrap();
     let a = fresh_assertion_for(&me);
-    for bad in ["", "   ", "node-host"] {
+    for bad in ["", "   "] {
         let e = remote_device_guard(&a, bad).unwrap_err();
         assert!(e.contains("设备标识"), "deviceId={bad:?} err={e}");
     }
     assert!(remote_device_guard(&a, "node-phone").is_ok());
+    assert!(remote_device_guard(&a, "node-host").is_ok(), "hostSelf 前端重新登录不能被挡");
 }
 
 fn fresh_assertion_for(c: &Claims) -> String {

@@ -45,14 +45,32 @@ pub(super) fn seed(store: &mut Store, enabled: bool) -> bool {
 /// 老版本「粉丝福利」的赠送 key 存在凭据里的备份位。
 pub const LEGACY_GIFT_BACKUP: &str = "minimax-legacy-gift";
 
+fn is_legacy_gift(item: &StoredProvider) -> bool {
+    item.id == ID && item.note.trim_start().starts_with("粉丝福利")
+}
+
+static RETIRE_LEGACY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 老版本「粉丝福利」条目上的 key 被供应商判鉴权失败时调用(只在出错路径)。
+/// 只看备注不够:用户可能换成了自己的 key 却没改备注 —— 那把 key 是好的,不能动。
+/// 所以等它**真被拒**了才请求迁移,下一次落盘时由 [`retire_legacy_gift`] 执行。
+pub fn note_auth_failure(provider: &str, code: &str) {
+    if code != "MODEL_AUTH" || pi_translate::polaris_id(provider) != ID || !available() { return; }
+    if !STORE.read().items.iter().any(is_legacy_gift) { return; }
+    RETIRE_LEGACY.store(true, std::sync::atomic::Ordering::SeqCst);
+    if persist_checked().is_err() { eprintln!("[provider] 旧赠送 key 迁移落盘失败"); }
+}
+pub(super) fn legacy_retire_requested() -> bool {
+    RETIRE_LEGACY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// 老版本把当时的赠送 key 明文写进了 minimax 条目(备注以「粉丝福利」开头),迁移后它
 /// 成了「用户自己的凭据」,永远压过新的内置 key —— 旧 key 一失效,这批人就一直 401。
-/// 有内置 key 时把它挪到备份位(不删:万一真是用户后来自己填的,还找得回),条目回到内置。
+/// 被拒之后(见 [`note_auth_failure`])把它挪到备份位(不删),条目回到内置 M3。
 /// 迁移后备注变成「内置」,所以幂等。返回是否改动。
 pub(super) fn retire_legacy_gift(store: &mut Store, credentials: &mut Map<String, Value>, enabled: bool) -> bool {
     if !enabled { return false; }
-    let Some(item) = store.items.iter_mut()
-        .find(|i| i.id == ID && i.note.trim_start().starts_with("粉丝福利")) else { return false; };
+    let Some(item) = store.items.iter_mut().find(|i| is_legacy_gift(i)) else { return false; };
     if let Some(old) = credentials.remove(pi_translate::credential_id(ID)) {
         credentials.insert(LEGACY_GIFT_BACKUP.into(), old);
     }
