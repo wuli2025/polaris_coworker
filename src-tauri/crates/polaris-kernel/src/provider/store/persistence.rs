@@ -177,6 +177,7 @@ pub(super) fn persist_without(remove: Option<&str>) -> Result<(), String> {
     let mut store = STORE.write();
     let mut candidate = store.clone();
     move_credentials(&mut candidate, entries);
+    bundled::retire_legacy_gift(&mut candidate, entries, bundled::available());
     let mut value = serde_json::to_value(&candidate).map_err(|_| "ProviderStoreInvalid")?;
     value["credentials"] = credentials;
     _file.assert_owned()?;

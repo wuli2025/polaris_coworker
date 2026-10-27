@@ -71,12 +71,15 @@ const ZIP_MAGIC = "504b"; // PK
 const GZ_MAGIC = "1f8b";
 
 const arch = process.arch;
+// mac 发布都是 universal 包,但构建机是 arm64:主 node 只有 arm64,Intel Mac 上 agentd
+// 起不来。额外放一份官方 x64 node(同样校验 SHA256),运行时按本机架构挑。
+const macX64Node = isMac && arch === "arm64";
 
 /** 本次平台要抓的组件清单。dir=解压目标(runtime/ 下),strip=解压后要不要提层。 */
 function plan() {
-  const items = [nodePlan(NODE_VER, process.platform, arch, {
-    deps: DEPS_BASE, mirror: process.env.POLARIS_NODE_MIRROR,
-  })];
+  const sources = { deps: DEPS_BASE, mirror: process.env.POLARIS_NODE_MIRROR };
+  const items = [nodePlan(NODE_VER, process.platform, arch, sources)];
+  if (macX64Node) items.push({ ...nodePlan(NODE_VER, process.platform, "x64", sources), name: "node-x64", dir: "node-x64" });
   if (!isWin && !isMac) return items;
 
   // uv —— 单文件二进制,zip 里就是 uv.exe/uvx.exe(或 uv/uvx),解压到 runtime/uv
@@ -220,6 +223,7 @@ const want = {
   platform: process.platform,
   arch,
   node: NODE_VER,
+  ...(macX64Node ? { "node-x64": NODE_VER } : {}),
   uv: UV_VER,
   python: `${PY_VER}+${PY_TAG}`,
   ...(isWin ? { git: GIT_VER } : {}),

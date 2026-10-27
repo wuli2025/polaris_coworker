@@ -98,13 +98,23 @@ pub fn runtime_paths(
     node: Option<PathBuf>, entry: Option<PathBuf>,
     bundled: Option<&std::path::Path>, development: Option<&std::path::Path>,
 ) -> (PathBuf, PathBuf) {
-    let node = node.or_else(|| bundled.map(|root| root.join(if cfg!(windows) {
-        "node/node.exe"
-    } else { "node/bin/node" })).filter(|p| p.is_file())).unwrap_or_else(|| "node".into());
+    let node = node.or_else(|| bundled.and_then(|root| bundled_node(root))).unwrap_or_else(|| "node".into());
     let entry = entry.or_else(|| bundled.map(|root| root.join("agentd/dist/src/main.js"))
         .filter(|p| p.is_file())).or_else(|| development.map(|root| root.join("agentd/dist/src/main.js")))
         .unwrap_or_default();
     (node, entry)
+}
+/// mac 通用包里主 node 是构建机(arm64)的架构;Intel Mac 上跑它直接 Bad CPU type,
+/// 所以打包时另放了一份 x64 的 `node-x64/`,这里按本机架构优先选它。
+fn bundled_node(root: &std::path::Path) -> Option<PathBuf> {
+    let candidates: &[&str] = if cfg!(windows) {
+        &["node/node.exe"]
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        &["node-x64/bin/node", "node/bin/node"]
+    } else {
+        &["node/bin/node"]
+    };
+    candidates.iter().map(|c| root.join(c)).find(|p| p.is_file())
 }
 fn development_root() -> Option<PathBuf> {
     cfg!(debug_assertions).then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."))

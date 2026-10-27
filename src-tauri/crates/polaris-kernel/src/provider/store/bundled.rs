@@ -42,6 +42,25 @@ pub(super) fn seed(store: &mut Store, enabled: bool) -> bool {
     changed
 }
 
+/// 老版本「粉丝福利」的赠送 key 存在凭据里的备份位。
+pub const LEGACY_GIFT_BACKUP: &str = "minimax-legacy-gift";
+
+/// 老版本把当时的赠送 key 明文写进了 minimax 条目(备注以「粉丝福利」开头),迁移后它
+/// 成了「用户自己的凭据」,永远压过新的内置 key —— 旧 key 一失效,这批人就一直 401。
+/// 有内置 key 时把它挪到备份位(不删:万一真是用户后来自己填的,还找得回),条目回到内置。
+/// 迁移后备注变成「内置」,所以幂等。返回是否改动。
+pub(super) fn retire_legacy_gift(store: &mut Store, credentials: &mut Map<String, Value>, enabled: bool) -> bool {
+    if !enabled { return false; }
+    let Some(item) = store.items.iter_mut()
+        .find(|i| i.id == ID && i.note.trim_start().starts_with("粉丝福利")) else { return false; };
+    if let Some(old) = credentials.remove(pi_translate::credential_id(ID)) {
+        credentials.insert(LEGACY_GIFT_BACKUP.into(), old);
+    }
+    item.note = "内置".into();
+    item.settings_config = config_with_model(default_config(BASE_URL, DEFAULT_TOKEN_FIELD, ""), MODEL);
+    true
+}
+
 /// 备用条目同样总是补齐;只有用户还没选过、主通道也没 key(seed 没占位)时才当默认。
 pub(super) fn seed_fallback(store: &mut Store, enabled: bool) -> bool {
     if !enabled { return false; }
@@ -149,6 +168,34 @@ mod tests {
         let mut store = Store { current_id: "custom".into(), ..Default::default() };
         seed_fallback(&mut store, true);
         assert_eq!(store.current_id, "custom");
+    }
+    #[test]
+    fn legacy_gift_key_is_backed_up_and_entry_returns_to_builtin() {
+        let mut store = Store::default();
+        store.items.push(StoredProvider {
+            id: ID.into(), note: "粉丝福利 · 预置额度，开箱即用 · MiniMax-M3".into(),
+            token_field: DEFAULT_TOKEN_FIELD.into(),
+            settings_config: json!({"env":{"ANTHROPIC_MODEL":"MiniMax-M2"}}), ..Default::default()
+        });
+        let mut credentials = Map::new();
+        credentials.insert(ID.into(), json!({"type":"api_key","key":"old-gift"}));
+        assert!(!retire_legacy_gift(&mut store.clone(), &mut credentials.clone(), false), "没有内置 key 时不动");
+        assert!(retire_legacy_gift(&mut store, &mut credentials, true));
+        assert!(credentials.get(ID).is_none(), "旧赠送 key 不再压过内置 key");
+        assert_eq!(credentials[LEGACY_GIFT_BACKUP]["key"], "old-gift", "挪到备份位,不删");
+        assert_eq!(store.items[0].note, "内置");
+        let view = build_views(&store).into_iter().find(|v| v.id == ID).unwrap();
+        let translated = pi_translate::translate(&view, &[], &super::super::super::pi_config::load().unwrap()).unwrap();
+        assert_eq!(translated["models"][0]["id"], MODEL);
+        assert!(!retire_legacy_gift(&mut store, &mut credentials, true), "幂等");
+
+        // 用户自己改过备注(或本来就是自己加的 minimax)→ 不碰。
+        let mut mine = Store::default();
+        mine.items.push(StoredProvider { id: ID.into(), note: "我的 key".into(), ..Default::default() });
+        let mut creds = Map::new();
+        creds.insert(ID.into(), json!({"type":"api_key","key":"user"}));
+        assert!(!retire_legacy_gift(&mut mine, &mut creds, true));
+        assert_eq!(creds[ID]["key"], "user");
     }
     #[test]
     fn exhaustion_detection_is_narrow() {
