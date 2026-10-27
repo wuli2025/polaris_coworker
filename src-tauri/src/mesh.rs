@@ -137,6 +137,8 @@ struct Link {
     last_verified_at: u64,
     /// 最近一次失败原因(UI 如实展示,不糊成「连接中」)。
     err: String,
+    /// 经设备码连上的(多半是别人的机器):不在本账号名册里,对账不能按「名册里没了」收回。
+    by_code: bool,
 }
 
 fn now_secs() -> u64 {
@@ -171,8 +173,14 @@ fn source_id(node_id: &str) -> String {
 }
 
 /// 给一台新设备分一个本地端口。已在册的沿用原端口(重试不换口,免得旧隧道占着不放)。
+#[cfg(test)]
 fn port_for(node_id: &str) -> u16 {
-    let map = links().lock().unwrap();
+    port_in(&links().lock().unwrap(), node_id)
+}
+
+/// 在**已持有** links 锁时分配端口。先查后插必须在同一把锁里完成 —— 设备码连接与后台
+/// 对账并发时,分开加锁会让两台新设备拿到同一个本地口。
+fn port_in(map: &HashMap<String, Link>, node_id: &str) -> u16 {
     if let Some(l) = map.get(node_id) {
         return l.port;
     }
@@ -331,17 +339,20 @@ async fn reconcile_peers(c: &Cfg, peers: &[Value]) -> Result<usize, String> {
         drop_peer(&r).await;
     }
     // 名册里没了的,收回。
-    let gone: Vec<String> = links()
-        .lock()
-        .unwrap()
-        .keys()
-        .filter(|k| !seen.contains(k))
-        .cloned()
-        .collect();
+    let gone = roster_gone(&links().lock().unwrap(), &seen);
     for g in gone {
         drop_peer(&g).await;
     }
     Ok(peers.len())
+}
+
+/// 对账要收回的链路:不在本轮名册里的。设备码连的那些本来就不在名册里,
+/// 由用户自己断开或本机撤销收回,这里不碰。
+fn roster_gone(links: &HashMap<String, Link>, seen: &[String]) -> Vec<String> {
+    links.iter()
+        .filter(|(k, link)| !link.by_code && !seen.contains(k))
+        .map(|(k, _)| k.clone())
+        .collect()
 }
 
 // ────────────────────────────── 后台循环 ──────────────────────────────

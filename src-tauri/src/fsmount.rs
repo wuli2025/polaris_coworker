@@ -1479,8 +1479,18 @@ fn spawn_watchdog(m: Arc<Mount>) {
             {
                 let node = m.node_id.clone();
                 let port = m.upstream_port;
+                let alive = m.alive.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    crate::collab::tunnel::connect_client(&node, port)
+                    // 卸载路径是「先置 alive=false 再拆隧道」。看门狗若恰好夹在中间重连,
+                    // 就会复活一条没人管的隧道一直占着端口 —— 连之前再查一次,连之后发现
+                    // 已卸载就自己拆掉,两种交错顺序都收得干净。
+                    if !alive.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let _ = crate::collab::tunnel::connect_client(&node, port);
+                    if !alive.load(Ordering::SeqCst) {
+                        crate::collab::tunnel::disconnect_client(port);
+                    }
                 })
                 .await;
             }

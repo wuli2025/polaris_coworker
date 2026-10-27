@@ -184,7 +184,12 @@ pub async fn serve() -> anyhow::Result<()> {
         )),
     };
 
-    let app_router = Router::new()
+    // 免口令开关做成参数:主监听口按配置来,iroh 隧道的上游口一律要凭据(见下方 set_upstream_port)。
+    let make_router = |open_no_auth: bool| {
+    let state = AppState { open_no_auth, ..state.clone() };
+    let api_state = ApiState { open_no_auth, ..api_state.clone() };
+    let collab_state = collab_state.clone();
+    Router::new()
         .route("/api/health", get(health))
         .route("/api/live", get(health))
         .route("/api/ready", get(ready))
@@ -229,12 +234,40 @@ pub async fn serve() -> anyhow::Result<()> {
         // 桌面客户端(Tauri webview,源 http://tauri.localhost)连远端主机是跨源请求;
         // 用 Bearer token 鉴权(非 cookie),故 permissive(允许任意 Origin、方法、头,
         // 不放行凭证)即可,顺带自动处理 OPTIONS 预检。同源的 Docker/Web 前端不受影响。
-        .layer(CorsLayer::permissive());
+        .layer(CorsLayer::permissive())
+    };
+    let app_router = make_router(open_no_auth);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     // 隧道上游对齐:服务器壳的真实端口告知 tunnel(与 hosting.rs 同理)。
+    // 免口令只该给「直接够得着这台机器」的来源(局域网 / 本机反代)。iroh 隧道会把**任意**
+    // 知道 NodeId 的节点(它就印在分享码里)转发到本机 TCP,来源恒为 127.0.0.1 ——
+    // 直接接主监听口等于把 owner 发给全网。所以免口令时隧道单走一个只绑回环、强制
+    // 凭据的监听口;经隧道进来的设备本来就带 login_assertion / connect 换来的会话 token。
     #[cfg(feature = "collab-net")]
-    crate::collab::tunnel::set_upstream_port(port);
+    {
+        let upstream = if open_no_auth {
+            let tunnel_listener =
+                tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+            let tunnel_port = tunnel_listener.local_addr()?.port();
+            let tunnel_router = make_router(false);
+            tokio::spawn(async move {
+                let served = axum::serve(
+                    tunnel_listener,
+                    tunnel_router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                )
+                .await;
+                if let Err(e) = served {
+                    eprintln!("[polaris-server] 隧道上游监听退出: {e}");
+                }
+            });
+            println!("[polaris-server] 免口令模式:iroh 隧道上游走 127.0.0.1:{tunnel_port}(需凭据)");
+            tunnel_port
+        } else {
+            port
+        };
+        crate::collab::tunnel::set_upstream_port(upstream);
+    }
     // 主机隧道自启:没有它,容器每次 recreate 之后都得有人手动 POST 一次
     // /api/collab/tunnel/start,否则远程盘一侧只见「隧道已建」却永远等不到应答
     //(一天踩过两次,而且现象是「盘挂不上」,根本不像是少了一条启动指令)。

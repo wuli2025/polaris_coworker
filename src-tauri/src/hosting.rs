@@ -396,7 +396,10 @@ pub async fn collab_host_stop() -> Result<serde_json::Value, String> {
             None => (None, None, None, None, None),
         }
     };
-    // ② 发 graceful shutdown 信号(停止 accept 新连接)。
+    // ② 先让 iroh 隧道停止转发(端口即将释放,不能让远端流量落到之后占用它的程序),
+    //    再发 graceful shutdown 信号(停止 accept 新连接)。
+    #[cfg(feature = "collab-net")]
+    crate::collab::tunnel::close_upstream();
     if let Some(s) = shutdown {
         let _ = s.send(());
     }

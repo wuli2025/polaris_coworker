@@ -52,9 +52,9 @@ pub(super) async fn ensure_peer(c: &Cfg, node_id: &str, name: &str, uid: &str) {
     }
     let ro = grant.effective_fs() == crate::collab::grants::FS_RO;
     let drive_hint = grant.drive_hint.clone();
-    let port = port_for(node_id);
-    {
+    let port = {
         let mut map = links().lock().unwrap_or_else(|error| error.into_inner());
+        let port = port_in(&map, node_id);
         let link = map.entry(node_id.to_string()).or_insert_with(|| Link {
             name: name.to_string(),
             port,
@@ -63,9 +63,12 @@ pub(super) async fn ensure_peer(c: &Cfg, node_id: &str, name: &str, uid: &str) {
             error_code: String::new(),
             last_verified_at: 0,
             err: String::new(),
+            by_code: false,
         });
         link.name = name.to_string();
-    }
+        link.by_code = false; // 进了名册就归对账管
+        link.port
+    };
 
     // 快路径也必须实探。会话仍有效且 mount 已登记时，仅原位刷新 token，盘符完全不动。
     let cached = links()
@@ -274,10 +277,10 @@ pub async fn connect_by_code(code: String) -> Result<Value, String> {
     if node_id == my_node_id() {
         return Err("这是你自己这台机器的码 —— 要连的是**对方**那串".into());
     }
-    let port = port_for(&node_id);
-    links().lock().unwrap_or_else(|error| error.into_inner()).insert(
-        node_id.clone(),
-        Link {
+    let port = {
+        let mut map = links().lock().unwrap_or_else(|error| error.into_inner());
+        let port = port_in(&map, &node_id);
+        map.insert(node_id.clone(), Link {
             name: "对方设备".into(),
             port,
             token: None,
@@ -285,8 +288,10 @@ pub async fn connect_by_code(code: String) -> Result<Value, String> {
             error_code: String::new(),
             last_verified_at: 0,
             err: String::new(),
-        },
-    );
+            by_code: true,
+        });
+        port
+    };
 
     // ① 隧道(幂等)。
     #[cfg(feature = "collab-net")]
@@ -415,12 +420,12 @@ pub async fn connect_by_code(code: String) -> Result<Value, String> {
 
 #[cfg(not(feature = "collab-net"))]
 pub(super) async fn ensure_peer(_config: &Cfg, node_id: &str, name: &str, _uid: &str) {
-    let port = port_for(node_id);
     if let Ok(mut map) = links().lock() {
+        let port = port_in(&map, node_id);
         map.insert(node_id.into(), Link {
             name: name.into(), port, token: None, phase: "degraded".into(),
             error_code: "collab_net_missing".into(), last_verified_at: 0,
-            err: "此构建没有 P2P 隧道(collab-net)".into(),
+            err: "此构建没有 P2P 隧道(collab-net)".into(), by_code: false,
         });
     }
 }

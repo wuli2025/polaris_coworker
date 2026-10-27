@@ -34,7 +34,9 @@ pub(super) async fn build_endpoint(seed: [u8; 32], role: &'static str) -> Result
     // 是致命的:端口每次重启都变,docker 没法发布、防火墙没法放行 → 外面永远打不进来,
     // 打洞必失败、只能落中继(实测绕到 n0 德国中继,每跳往返 370ms)。钉死端口后
     // `-p 41641:41641/udp` + 云防火墙放行这一个口,成员端即可直连。0 = 保持随机。
-    if let Some(p) = env_u16("POLARIS_IROH_PORT") {
+    // 只钉主机侧:出站客户端随机口就够,而同机既当主机又连别人时两个 Endpoint 抢同一个
+    // UDP 口,后起的那个绑定失败 → 所有出站隧道全挂。
+    if let Some(p) = env_u16("POLARIS_IROH_PORT").filter(|_| role == "host") {
         builder = builder
             .bind_addr((std::net::Ipv4Addr::UNSPECIFIED, p))
             .map_err(|e| format!("POLARIS_IROH_PORT={p} 绑定失败: {e}"))?;

@@ -85,9 +85,19 @@ fn nodelay(s: &tokio::net::TcpStream, who: &str) {
 /// 0 = 未设置。修「隧道默认打 8080 而内嵌服务在 8484」的不一致。
 static UPSTREAM_PORT: AtomicU16 = AtomicU16::new(0);
 
+/// 本机协作服务已停(桌面「停止主机」):隧道进来的流一律丢弃,不再落到旧端口 ——
+/// 那个口释放后可能被任意本地程序占住,远端节点就被转发进了别人的服务。
+static UPSTREAM_CLOSED: AtomicBool = AtomicBool::new(false);
+
 /// 由 hosting/server 启动路径调用:告知隧道本机协作服务的真实端口。
 pub fn set_upstream_port(port: u16) {
     UPSTREAM_PORT.store(port, Ordering::SeqCst);
+    UPSTREAM_CLOSED.store(false, Ordering::SeqCst);
+}
+
+/// 由 hosting 停止路径调用:直到下次 set_upstream_port 前,隧道不再转发。
+pub fn close_upstream() {
+    UPSTREAM_CLOSED.store(true, Ordering::SeqCst);
 }
 
 /// 主机侧上游:隧道对端流量最终转发到本机 polaris-server。
@@ -326,6 +336,10 @@ pub async fn host_listen() -> Result<(), String> {
                     }
                 };
                 tokio::spawn(async move {
+                    if UPSTREAM_CLOSED.load(Ordering::SeqCst) {
+                        eprintln!("[tunnel] 本机协作服务已停,丢弃隧道流");
+                        return;
+                    }
                     let upstream = upstream_addr();
                     let mut tcp = match tokio::net::TcpStream::connect(&upstream).await {
                         Ok(t) => t,
@@ -464,7 +478,10 @@ pub fn disconnect_client(listen_port: u16) {
     let t = CLIENTS.lock().unwrap().remove(&listen_port);
     if let Some(t) = t {
         t.stopping.store(true, Ordering::SeqCst);
-        t.shutdown.notify_waiters();
+        // notify_one 会留一张许可:accept 循环刚查完 stopping、还没进 select 时
+        // notify_waiters 会丢,旧 listener 就一直占着端口。每条隧道独占这个 Notify,
+        // 许可不会漏给别人。(HOST_SHUTDOWN 是全局复用的,那里不能这么换。)
+        t.shutdown.notify_one();
         eprintln!("[tunnel] 已拆除隧道 127.0.0.1:{listen_port}");
     }
 }
@@ -684,7 +701,7 @@ pub fn status() -> serde_json::Value {
         "state": agg,
         "node_id": if host_running && !host_node.is_empty() { host_node.clone() } else { device_node },
         "connections": CONNECTIONS.load(Ordering::Relaxed),
-        "upstream": upstream_addr(),
+        "upstream": if UPSTREAM_CLOSED.load(Ordering::SeqCst) { String::new() } else { upstream_addr() },
         "relays": relay_status()["urls"],
         "relayConfig": relay_status(),
         "latency_ms": best_latency,

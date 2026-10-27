@@ -47,6 +47,7 @@ fn cached_token_without_a_live_tunnel_is_not_connected() {
         error_code: String::new(),
         last_verified_at: now_secs(),
         err: String::new(),
+        by_code: false,
     };
     assert!(
         !link_connected(&link),
@@ -78,10 +79,26 @@ fn ports_are_unique_and_sticky() {
             error_code: String::new(),
             last_verified_at: 0,
             err: String::new(),
+            by_code: false,
         },
     );
     let p2 = port_for("node-b");
     assert_ne!(p1, p2, "两台设备不能撞同一个本地口");
     assert_eq!(port_for("node-a"), p1, "已在册的必须沿用原端口");
     links().lock().unwrap_or_else(|error| error.into_inner()).clear();
+}
+
+/// 设备码连上的别家机器不在本账号名册里,对账不能把它当「名册里没了」收回。
+#[test]
+fn roster_reconcile_keeps_code_links() {
+    let link = |by_code| Link {
+        name: "x".into(), port: 1, token: None, phase: "ready".into(),
+        error_code: String::new(), last_verified_at: 0, err: String::new(), by_code,
+    };
+    let mut map = HashMap::new();
+    map.insert("roster-kept".to_string(), link(false));
+    map.insert("roster-gone".to_string(), link(false));
+    map.insert("by-code".to_string(), link(true));
+    let gone = roster_gone(&map, &["roster-kept".to_string()]);
+    assert_eq!(gone, vec!["roster-gone".to_string()]);
 }
