@@ -98,3 +98,9 @@ marketing-site/.next/
 !/_collabtest/
 /.rustpull.log
 /*.log
+
+# 本地 BP/汇报物料与渲染产物(勿入库;源物料已归档到 docs/archive/bp-v2,见分支 archive/bp-2026-12)
+/.codex-tmp-bp-v2/
+/幻灯片*.PNG
+/latest.json
+nul
