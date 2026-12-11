@@ -92,6 +92,7 @@ impl Translator {
                 }
             }
             Event::Error { code, message } => {
+                let message = crate::provider::store::bundled::scrub(&message);
                 if crate::provider::pi_failure_counts(&code) { self.failure_code = Some(code.clone()); }
                 self.error_seen = true;
                 let hint = self.provider.as_deref()

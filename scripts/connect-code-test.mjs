@@ -37,7 +37,7 @@ const full = {
   t: "tok_abc123",
   a: ["http://192.168.1.5:8080", "http://100.78.103.101:8080"],
   n: "nodeidnodeidnodeid",
-  u: "http://43.139.209.127:8080",
+  u: "http://106.53.205.254:8080",
   e: "wuli@example.com",
   i: "acct_Q5dhZBwtb8Iba",
   m: "书房台式机",

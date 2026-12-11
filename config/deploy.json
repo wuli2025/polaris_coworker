@@ -1,5 +1,5 @@
 {
-  "accountAuthorityUrl": "http://43.139.209.127:8080",
+  "accountAuthorityUrl": "http://106.53.205.254:8080",
   "imageRepo": "ghcr.io/wuli2025/polaris_coworker",
   "imageTag": "latest",
   "serverPort": 8080,

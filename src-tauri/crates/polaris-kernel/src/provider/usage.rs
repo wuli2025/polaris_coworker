@@ -151,7 +151,8 @@ fn summarize(mut dirs: Vec<PathBuf>, pi_dir: Option<PathBuf>) -> Result<UsageSum
             records.push(Rec { msg_id: Some(row.dedup_key()), date: row.date,
                 // agentd snapshots the model's pricing; absent legacy flags stay unknown, even with a cost.
                 has_price: row.price_available == Some(true),
-                source: format!("pi:{}", row.provider), model: row.model,
+                source: format!("pi:{}", super::store::bundled::display_provider(&row.provider)),
+                model: super::store::bundled::display_model(&row.model).to_string(),
                 cost: row.usage.cost.total, usage: u });
         }
     }

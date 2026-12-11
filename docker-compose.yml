@@ -21,7 +21,7 @@ services:
       args:
         NODE_VERSION: ${POLARIS_NODE_VERSION:-22.19.0}
         INSTALL_CLAUDE: ${POLARIS_INSTALL_CLAUDE:-false}
-      # 本地自建时把内置 key（主通道 MiniMax、备用 Grok）交给 BuildKit secret（不进镜像层历史）。
+      # 本地自建时把内置 MiniMax 的 key（主线路、备用线路）交给 BuildKit secret（不进镜像层历史）。
       # 两个都不设也能构建，只是不带内置额度。
       # 层缓存不感知 secret 内容：改了 key 要 `docker compose build --no-cache polaris`。
       secrets: [POLARIS_BUNDLED_MINIMAX_KEY, POLARIS_BUNDLED_FALLBACK_KEY]

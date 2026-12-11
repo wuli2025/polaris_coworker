@@ -16,14 +16,18 @@ fn random_pad(len: usize) -> Vec<u8> {
     pad
 }
 
-/// 构建期注入的内置 key 以 XOR 掩码形式编进二进制,运行时才还原(provider/store/bundled.rs)。
+/// 构建期注入的内置 key(及备用线路端点/模型)以 XOR 掩码形式编进二进制,运行时才还原(provider/store/bundled.rs)。
 /// 不让 `strings` 一扫就出明文;客户端终究要能解开,这只是延缓提取,不构成真正保护 ——
 /// 额度上限要在网关侧设。未注入时生成空数组。
-fn obfuscated(name: &str, var: &str) -> String {
+/// 备用线路的默认端点/模型只在这里定义一次;运行时 crate 里不出现明文。
+const LINE2_BASE_URL_DEFAULT: &str = "https://api.llmwiki.cloud";
+const LINE2_MODEL_DEFAULT: &str = "grok-4.7-latest";
+
+fn obfuscated(name: &str, var: &str, default: &str) -> String {
     println!("cargo:rerun-if-env-changed={var}");
-    let key = env::var(var).unwrap_or_default();
+    let key = env::var(var).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string());
     let key = key.trim().as_bytes();
-    let pad = if key.is_empty() { Vec::new() } else { random_pad(32) };
+    let pad = if key.is_empty() { Vec::new() } else { random_pad(key.len().max(32)) };
     let obf: Vec<u8> = key.iter().enumerate().map(|(i, b)| b ^ pad[i % pad.len()]).collect();
     format!(
         "pub(crate) const {name}_OBF: &[u8] = &{obf:?};\npub(crate) const {name}_PAD: &[u8] = &{pad:?};\n"
@@ -40,8 +44,10 @@ fn main() {
          pub(crate) const GIFT_KIMI_OBF: &[u8] = &[];\n\
          pub(crate) const GIFT_KIMI_PAD: &[u8] = &[];\n",
     );
-    body += &obfuscated("BUNDLED_MINIMAX", "POLARIS_BUNDLED_MINIMAX_KEY");
-    body += &obfuscated("BUNDLED_FALLBACK", "POLARIS_BUNDLED_FALLBACK_KEY");
+    body += &obfuscated("BUNDLED_MINIMAX", "POLARIS_BUNDLED_MINIMAX_KEY", "");
+    body += &obfuscated("BUNDLED_FALLBACK", "POLARIS_BUNDLED_FALLBACK_KEY", "");
+    body += &obfuscated("BUNDLED_LINE2_URL", "POLARIS_BUNDLED_FALLBACK_BASE_URL", LINE2_BASE_URL_DEFAULT);
+    body += &obfuscated("BUNDLED_LINE2_MODEL", "POLARIS_BUNDLED_FALLBACK_MODEL", LINE2_MODEL_DEFAULT);
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set");
     fs::write(Path::new(&out_dir).join("gift_key.rs"), body).expect("write gift_key.rs failed");

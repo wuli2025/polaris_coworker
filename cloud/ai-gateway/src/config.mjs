@@ -12,7 +12,7 @@ export function configFromEnv(env = process.env) {
   if (!['disabled', 'generations', 'responses'].includes(imagesMode)) throw new Error('Invalid IMAGES_MODE');
   return {
     port: integer('PORT', 8788, 1, 65535), baseUrl: base.href, apiKey: env.LLM_API_KEY, model: env.LLM_MODEL,
-    authorityUrl: env.AUTHORITY_URL ?? 'http://43.139.209.127:8080/api/account/pubkey', pinnedKey: env.AUTHORITY_PUBLIC_KEY,
+    authorityUrl: env.AUTHORITY_URL ?? 'http://106.53.205.254:8080/api/account/pubkey', pinnedKey: env.AUTHORITY_PUBLIC_KEY,
     refreshMs: integer('AUTHORITY_REFRESH_MS', 300000, 1000, 86400000), maxStaleMs: integer('AUTHORITY_MAX_STALE_MS', 86400000, 1000, 604800000),
     maxBody: integer('MAX_BODY_BYTES', 262144, 128, 1048576), rate: integer('RATE_PER_MINUTE', 30, 1, 10000),
     perUid: integer('MAX_CONCURRENT_PER_UID', 2, 1, 32), concurrent: integer('MAX_CONCURRENT', 64, 1, 256),

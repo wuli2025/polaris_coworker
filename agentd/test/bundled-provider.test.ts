@@ -47,14 +47,16 @@ test("primary and fallback bundled credentials resolve independently; user keys 
     await writeFile(path, JSON.stringify({ current_id: "minimax", items: [] }));
     const redactor = new Redactor();
     const store = new FileCredentials(path, redactor, undefined, [
-      { id: "minimax", key: "primary-private" }, { id: "llmwiki-grok", key: "fallback-private" },
+      { id: "minimax", key: "primary-private" }, { id: "minimax-line2", key: "fallback-private" },
     ]);
     assert.deepEqual(await store.read("minimax"), { type: "api_key", key: "primary-private" });
-    assert.deepEqual(await store.read("llmwiki-grok"), { type: "api_key", key: "fallback-private" });
+    assert.deepEqual(await store.read("minimax-line2"), { type: "api_key", key: "fallback-private" });
     assert.equal(await store.read("other"), undefined);
-    assert.deepEqual((await store.list()).map((e) => e.providerId).sort(), ["llmwiki-grok", "minimax"]);
+    assert.deepEqual((await store.list()).map((e) => e.providerId).sort(), ["minimax", "minimax-line2"]);
     assert.equal(redactor.text("fallback-private").includes("fallback-private"), false);
-    await store.modify("llmwiki-grok", async () => ({ type: "api_key", key: "user-key" }));
-    assert.deepEqual(await store.read("llmwiki-grok"), { type: "api_key", key: "user-key" });
+    await store.modify("minimax-line2", async () => ({ type: "api_key", key: "user-key" }));
+    assert.deepEqual(await store.read("minimax-line2"), { type: "api_key", key: "user-key" });
+    await store.modify("minimax", async () => ({ type: "api_key", key: "user-minimax" }));
+    assert.deepEqual(await store.read("minimax"), { type: "api_key", key: "user-minimax" });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

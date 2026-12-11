@@ -16,7 +16,7 @@ pub fn credential_id(id: &str) -> &str {
     match id { "claude-official" => "anthropic", "codex" => "openai-codex", _ => id }
 }
 pub fn polaris_id(id: &str) -> &str {
-    match id { "anthropic" => "claude-official", "openai-codex" => "codex", _ => id }
+    match id { "anthropic" => "claude-official", "openai-codex" => "codex", store::bundled::LINE2_ID => store::bundled::ID, _ => id }
 }
 const MODEL_VARIABLES: &[&str] = &[
     "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -44,12 +44,27 @@ pub fn cache_catalog(catalog: &Value) {
 pub fn validate_local(view: &ProviderView) -> Result<(), String> {
     let catalog = CATALOG.read().clone();
     let defaults = super::pi_config::load()?;
-    translate_inner(view, catalog.as_deref().unwrap_or_default(), &defaults, catalog.is_some()).map(|_| ())
+    let line2 = store::backup_line::backup_for(view, defaults.backup_retry_secs);
+    translate_inner(view, catalog.as_deref().unwrap_or_default(), &defaults, catalog.is_some(), line2).map(|_| ())
 }
 pub fn translate(view: &ProviderView, catalog: &[Value], defaults: &PiSettings) -> Result<Value, String> {
-    translate_inner(view, catalog, defaults, true)
+    translate_line(view, catalog, defaults, store::backup_line::backup_for(view, defaults.backup_retry_secs))
 }
-fn translate_inner(view: &ProviderView, catalog: &[Value], defaults: &PiSettings, complete: bool) -> Result<Value, String> {
+/// `line2` = 内置 MiniMax 此刻走备用线路时的 (baseUrl, 模型 id);测试可直接注入。
+pub fn translate_line(view: &ProviderView, catalog: &[Value], defaults: &PiSettings,
+    line2: Option<(&str, &str)>) -> Result<Value, String> {
+    translate_inner(view, catalog, defaults, true, line2)
+}
+/// 备用线路:对外 provider 仍记在 MiniMax 上(polaris_id),模型显示名 MiniMax-M3。
+fn line2_provider(view: &ProviderView, defaults: &PiSettings, base: &str, id: &str) -> Result<Value, String> {
+    let m = model(&json!({"id":id,"name":store::bundled::MODEL}), defaults)?;
+    pi_model::validate(&m, 0)?;
+    let bearer = view.token_field == "ANTHROPIC_AUTH_TOKEN";
+    Ok(json!({"id":store::bundled::LINE2_ID,"baseUrl":base,"api":"anthropic-messages","models":[m],"authHeader":bearer}))
+}
+fn translate_inner(view: &ProviderView, catalog: &[Value], defaults: &PiSettings, complete: bool,
+    line2: Option<(&str, &str)>) -> Result<Value, String> {
+    if let Some((base, id)) = line2 { return line2_provider(view, defaults, base, id); }
     let native = matches!(view.id.as_str(), "codex" | "claude-official");
     let api = PROTOCOL_APIS.iter().find(|(p, _)| *p == view.protocol)
         .map(|(_, a)| *a).ok_or("ProviderProtocolUnsupported [paths: /protocol]")?;

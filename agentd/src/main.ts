@@ -8,7 +8,7 @@ import { publicError } from "./protocol/errors.ts";
 import { JsonlReader, JsonlWriter } from "./protocol/jsonl.ts";
 
 const redactor = new Redactor();
-// Build credentials: primary (MiniMax) and the fallback gateway. Either may be absent.
+// Build credentials for the built-in MiniMax entry: primary line and its backup line. Either may be absent.
 const bundled = ([
   ["POLARIS_BUNDLED_PROVIDER_ID", "POLARIS_BUNDLED_MINIMAX_KEY"],
   ["POLARIS_BUNDLED_FALLBACK_ID", "POLARIS_BUNDLED_FALLBACK_KEY"],

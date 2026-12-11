@@ -2,6 +2,8 @@
 use super::*;
 #[path = "store/bundled.rs"]
 pub mod bundled;
+#[path = "store/backup_line.rs"]
+pub mod backup_line;
 #[path = "store/presets.rs"]
 mod presets;
 use presets::*;

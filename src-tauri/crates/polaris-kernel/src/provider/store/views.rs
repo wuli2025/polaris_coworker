@@ -172,8 +172,7 @@ pub(crate) fn build_views(store: &Store) -> Vec<ProviderView> {
     }
 
     for view in &mut out {
-        bundled::mark(view, bundled::available());
-        bundled::mark_fallback(view, bundled::fallback_available());
+        bundled::mark(view, bundled::any_available());
     }
     out
 }

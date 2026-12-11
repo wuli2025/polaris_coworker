@@ -117,7 +117,7 @@ jobs:
             io.polaris.app.version=${{ steps.app.outputs.version }}
 
       - name: Report bundled model keys
-        # 不拦构建：主通道 MiniMax 与备用 Grok 任一在场即可开箱用；都缺时只警告。
+        # 不拦构建：内置 MiniMax 的主线路与备用线路 key 任一在场即可开箱用；都缺时只警告。
         shell: bash
         env:
           POLARIS_BUNDLED_MINIMAX_KEY: ${{ secrets.MINIMAX_API_KEY }}
@@ -125,7 +125,7 @@ jobs:
         run: |
           blank() { [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; }
           blank "$POLARIS_BUNDLED_MINIMAX_KEY" && echo "::warning::secret MINIMAX_API_KEY 未配置，主通道 MiniMax 不带内置额度。"
-          blank "$POLARIS_BUNDLED_FALLBACK_KEY" && echo "::warning::secret XAI_API_KEY 未配置，备用通道 Grok 不带内置额度。"
+          blank "$POLARIS_BUNDLED_FALLBACK_KEY" && echo "::warning::secret XAI_API_KEY 未配置，内置 MiniMax 不带备用线路。"
           if blank "$POLARIS_BUNDLED_MINIMAX_KEY" && blank "$POLARIS_BUNDLED_FALLBACK_KEY"; then
             echo "::warning::两个内置通道都没有 key，新用户需要自己填 API key 才能用。"
           fi

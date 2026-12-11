@@ -295,7 +295,7 @@ agentd typecheck 通过，npm test 18 文件通过、2 失败（web EPERM；e2e 
 | `K/chat/backend/pi/`、`agentd/src/sessions/registry.ts` | provider_switch→config.apply；空闲自动重建保留历史，运行会话本轮后应用；Pi 不启动 codex_proxy、不写 Claude 全局配置 | 协议 v6（R5）；SDK SessionManager / ModelRuntime；切换、历史保留、新会话、版本指纹验证 |
 | `K/provider/pi_login.rs`、`agentd/src/models/logins.ts` | provider.auth 复用 anthropic/openai-codex 原生登录/刷新；Rust 登录接口保留旧后端分支 | oauthTimeoutMs=600000；Codex 默认 device code；登录交互不返回 token |
 | `agentd/src/events/usage-store.ts`、`K/provider/{usage,pi_usage}.rs` | 每条权威 assistant usage 按会话/提供商/模型持久化；与 Claude JSONL 按日期及明确请求身份合并 | Pi 默认由 Rust 指向 Polaris/data/pi-usage；独立 agentd usageDir=""；记录去重测试 |
-| `K/provider/store/failover.rs`、Pi Translator | MODEL_AUTH/RATE_LIMIT/NETWORK/ERROR 接既有滑窗；成功清零，取消/上下文/工具错误不切换 | 无新增滑窗依赖；错误分类及阈值测试，真实网络故障切换未验收 |
+| `K/provider/store/{failover,backup_line,bundled}.rs`、Pi Translator | MODEL_AUTH/RATE_LIMIT/NETWORK/ERROR 接既有滑窗；成功清零，取消/上下文/工具错误不切换。内置 MiniMax 只一个可见条目：主 key 缺失或主线路达阈值 → 切隐藏备用线路（内部 id minimax-line2，polaris_id 映射回 minimax，不改 current_id、不 toast），backupRetrySecs（pi-default.json）后回主线路；备用自身失败才走供应商故障转移；用户自有 key 不走备用；旧备用条目迁移移除；用量/错误原文显示映射为 MiniMax-M3 | 内置 key 与备用端点/模型经 build.rs XOR 混淆进 OUT_DIR/gift_key.rs、运行时还原；backup_line_tests/bundled_tests；真实网络故障切换未验收 |
 | `agentd/src/extensions/permissions.ts` | resolved 通知发送/日志失败不改变本地决策 | 固定日志文案；allow/cancel/expiry 发送失败测试 |
 
 全部文件/行数、SDK d.ts 证据、默认值与切换示例、凭据与账本迁移、命令及失败名单见 [P4 报告](pi-migration/p4-result.md)。

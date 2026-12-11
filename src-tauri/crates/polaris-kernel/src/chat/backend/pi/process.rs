@@ -27,7 +27,7 @@ impl Process {
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         command.env("POLARIS_BUNDLED_PROVIDER_ID", crate::provider::store::bundled::ID)
             .env("POLARIS_BUNDLED_MINIMAX_KEY", crate::provider::store::bundled::key())
-            .env("POLARIS_BUNDLED_FALLBACK_ID", crate::provider::store::bundled::FALLBACK_ID)
+            .env("POLARIS_BUNDLED_FALLBACK_ID", crate::provider::store::bundled::LINE2_ID)
             .env("POLARIS_BUNDLED_FALLBACK_KEY", crate::provider::store::bundled::fallback_key());
         config.network.configure(command.as_std_mut())?;
         #[cfg(windows)]
